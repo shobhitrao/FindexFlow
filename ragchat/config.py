@@ -1,0 +1,61 @@
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+
+PROJECT_DIR = Path(__file__).resolve().parents[1]
+
+load_dotenv(PROJECT_DIR / ".env")
+
+DATA_DIR = PROJECT_DIR / "data"
+DATABASE_PATH = DATA_DIR / "rag_chatbot.sqlite3"
+
+EMBEDDING_MODEL_NAME = os.getenv(
+    "EMBEDDING_MODEL",
+    "intfloat/multilingual-e5-small",
+).strip()
+
+OLLAMA_BASE_URL = os.getenv(
+    "OLLAMA_BASE_URL",
+    "http://localhost:11434",
+).strip().rstrip("/")
+
+OLLAMA_MODEL_NAME = os.getenv(
+    "OLLAMA_MODEL",
+    "qwen2.5:3b",
+).strip()
+
+try:
+    MAX_UPLOAD_MB = int(os.getenv("MAX_UPLOAD_MB", "25"))
+except ValueError as exc:
+    raise ValueError(
+        "MAX_UPLOAD_MB must be a whole number, for example 25."
+    ) from exc
+
+if MAX_UPLOAD_MB < 1:
+    raise ValueError("MAX_UPLOAD_MB must be at least 1.")
+
+if not EMBEDDING_MODEL_NAME:
+    raise ValueError("EMBEDDING_MODEL cannot be empty.")
+
+if not OLLAMA_BASE_URL:
+    raise ValueError("OLLAMA_BASE_URL cannot be empty.")
+
+if not OLLAMA_MODEL_NAME:
+    raise ValueError("OLLAMA_MODEL cannot be empty.")
+
+CHUNK_TOKEN_LIMIT = 400
+CHUNK_OVERLAP_TOKENS = 60
+
+if CHUNK_TOKEN_LIMIT < 1:
+    raise ValueError("CHUNK_TOKEN_LIMIT must be positive.")
+
+if not 0 <= CHUNK_OVERLAP_TOKENS < CHUNK_TOKEN_LIMIT:
+    raise ValueError(
+        "CHUNK_OVERLAP_TOKENS must be non-negative and smaller "
+        "than CHUNK_TOKEN_LIMIT."
+    )
