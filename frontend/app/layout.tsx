@@ -1,10 +1,10 @@
-import type { Metadata } from "next";
+﻿import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Folio — Ask your PDFs",
+  title: "FindexFlow - AI Knowledge Workspace",
   description:
-    "A private, source-cited knowledge assistant for your PDF documents.",
+    "Your AI-powered knowledge workspace for searching, understanding, and exploring your documents.",
 };
 
 export default function RootLayout({

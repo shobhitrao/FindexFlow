@@ -1,4 +1,4 @@
-"use client";
+﻿"use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent, DragEvent, FormEvent, KeyboardEvent } from "react";
@@ -83,7 +83,7 @@ export default function HomePage() {
     await refresh();
     if (added || skipped) {
       setNotice(added + " PDF indexed" + (added === 1 ? "" : "s") +
-        (skipped ? " · " + skipped + " already indexed" : ""));
+        (skipped ? " Â· " + skipped + " already indexed" : ""));
     }
     setUploading(false);
     setMenuOpen(false);
@@ -159,19 +159,19 @@ export default function HomePage() {
     <div className="site-shell">
       <aside className={menuOpen ? "sidebar sidebar-open" : "sidebar"}>
         <div className="brand">
-          <div className="brand-mark">f</div>
-          <div><strong>folio</strong><small>DOCUMENT INTELLIGENCE</small></div>
-          <button className="close-menu" aria-label="Close menu" onClick={() => setMenuOpen(false)}>×</button>
+          <div className="brand-mark">F</div>
+          <div><strong>FindexFlow</strong><small>DOCUMENT INTELLIGENCE</small></div>
+          <button className="close-menu" aria-label="Close menu" onClick={() => setMenuOpen(false)}>Ã—</button>
         </div>
 
         <div className="side-label">WORKSPACE</div>
         <div className="workspace">
-          <span className="workspace-icon">⌂</span>
+          <span className="workspace-icon">âŒ‚</span>
           <span><b>Personal library</b><small>Local workspace</small></span>
-          <i>⌄</i>
+          <i>âŒ„</i>
         </div>
         <button className="new-chat" onClick={() => { setMessages([]); setMenuOpen(false); }}>
-          <span>＋</span> New conversation
+          <span>ï¼‹</span> New conversation
         </button>
 
         <div className="library-title">
@@ -183,12 +183,12 @@ export default function HomePage() {
               <div className="pdf-tag">PDF</div>
               <div className="doc-name">
                 <strong title={doc.filename}>{doc.filename}</strong>
-                <small>{doc.page_count} pages · {doc.chunk_count} passages</small>
+                <small>{doc.page_count} pages Â· {doc.chunk_count} passages</small>
               </div>
-              <button className="remove-doc" title="Remove document" aria-label={"Remove " + doc.filename} onClick={() => void removeDoc(doc)}>×</button>
+              <button className="remove-doc" title="Remove document" aria-label={"Remove " + doc.filename} onClick={() => void removeDoc(doc)}>Ã—</button>
             </div>
           ))}
-          {!docs.length && <div className="empty-library"><span>▤</span><b>No documents yet</b><small>Your PDFs will appear here.</small></div>}
+          {!docs.length && <div className="empty-library"><span>â–¤</span><b>No documents yet</b><small>Your PDFs will appear here.</small></div>}
         </div>
 
         <div
@@ -198,21 +198,21 @@ export default function HomePage() {
           onDrop={onDrop}
         >
           <input ref={inputRef} type="file" accept=".pdf,application/pdf" multiple hidden onChange={onFileChange} />
-          <div className="upload-icon">↑</div>
-          <b>{uploading ? "Indexing PDFs…" : "Add documents"}</b>
+          <div className="upload-icon">â†‘</div>
+          <b>{uploading ? "Indexing PDFsâ€¦" : "Add documents"}</b>
           <small>Drop PDFs here or browse</small>
           <button disabled={uploading} onClick={() => inputRef.current?.click()}>Browse files</button>
         </div>
 
         <div className="privacy">
-          <span>●</span><div><b>Private by default</b><small>Local-first workspace</small></div>
+          <span>â—</span><div><b>Private by default</b><small>Local-first workspace</small></div>
         </div>
       </aside>
 
       <main className="main">
         <header className="topbar">
           <div className="crumbs">
-            <button className="menu-button" aria-label="Open menu" onClick={() => setMenuOpen(true)}>☰</button>
+            <button className="menu-button" aria-label="Open menu" onClick={() => setMenuOpen(true)}>â˜°</button>
             <span>Workspace</span><i>/</i><b>Knowledge assistant</b>
           </div>
           <div className="top-actions">
@@ -226,10 +226,10 @@ export default function HomePage() {
         <section className={hasMessages ? "main-content has-chat" : "main-content"}>
           {!hasMessages ? (
             <div className="welcome">
-              <div className="eyebrow"><span>✦</span> YOUR DOCUMENTS, IN CONVERSATION</div>
+              <div className="eyebrow"><span>âœ¦</span> YOUR DOCUMENTS, IN CONVERSATION</div>
               <h1>Everything you need,<br /><em>already in your files.</em></h1>
               <p className="intro">Ask a question. Get a clear answer grounded in your PDFs, with the exact pages that support it.</p>
-              <div className="trust-row"><span>◈ &nbsp;Answers with sources</span><i /><span>⌂ &nbsp;Local-first workspace</span></div>
+              <div className="trust-row"><span>â—ˆ &nbsp;Answers with sources</span><i /><span>âŒ‚ &nbsp;Local-first workspace</span></div>
 
               {docs.length ? (
                 <div className="suggestions">
@@ -237,15 +237,15 @@ export default function HomePage() {
                   <div className="suggestion-grid">
                     {prompts.map((prompt, i) => (
                       <button key={prompt} onClick={() => setQuestion(prompt)}>
-                        <span className={"suggestion-icon icon-" + i}>{i === 0 ? "✦" : i === 1 ? "◷" : "≋"}</span>
-                        <span>{prompt}</span><i>↗</i>
+                        <span className={"suggestion-icon icon-" + i}>{i === 0 ? "âœ¦" : i === 1 ? "â—·" : "â‰‹"}</span>
+                        <span>{prompt}</span><i>â†—</i>
                       </button>
                     ))}
                   </div>
                 </div>
               ) : (
                 <div className="first-file">
-                  <div className="first-file-icon">＋</div>
+                  <div className="first-file-icon">ï¼‹</div>
                   <div><b>Start with a PDF</b><p>Add a report, handbook, or notes to create your searchable library.</p></div>
                   <button onClick={() => inputRef.current?.click()}>Choose PDF</button>
                 </div>
@@ -254,14 +254,14 @@ export default function HomePage() {
           ) : (
             <div className="conversation">
               <div className="conversation-top">
-                <div><div className="eyebrow"><span>✦</span> DOCUMENT ASSISTANT</div><h2>Conversation</h2></div>
+                <div><div className="eyebrow"><span>âœ¦</span> DOCUMENT ASSISTANT</div><h2>Conversation</h2></div>
                 <button className="start-over" onClick={() => setMessages([])}>Start over</button>
               </div>
               {messages.map((message, index) => (
                 <article className={"message message-" + message.role} key={index}>
                   <div className="message-avatar">{message.role === "user" ? "A" : "f"}</div>
                   <div className="message-body">
-                    <div className="message-name">{message.role === "user" ? "You" : "Folio"}
+                    <div className="message-name">{message.role === "user" ? "You" : "FindexFlow"}
                       {message.role === "assistant" && <span>GROUNDED ANSWER</span>}
                     </div>
                     <div className="message-text">{message.content}</div>
@@ -272,7 +272,7 @@ export default function HomePage() {
                           {message.sources.map((source, i) => (
                             <div className="source" key={source.filename + source.page_number + i}>
                               <span className="source-index">[{i + 1}]</span>
-                              <div><b>{source.filename}</b><small>Page {source.page_number} · match {source.score.toFixed(2)}</small><p>{source.text}</p></div>
+                              <div><b>{source.filename}</b><small>Page {source.page_number} Â· match {source.score.toFixed(2)}</small><p>{source.text}</p></div>
                             </div>
                           ))}
                         </div>
@@ -281,13 +281,13 @@ export default function HomePage() {
                   </div>
                 </article>
               ))}
-              {loading && <div className="message message-assistant"><div className="message-avatar">f</div><div className="message-body"><div className="message-name">Folio</div><div className="typing"><span /><span /><span /><i>Searching your documents</i></div></div></div>}
+              {loading && <div className="message message-assistant"><div className="message-avatar">F</div><div className="message-body"><div className="message-name">FindexFlow</div><div className="typing"><span /><span /><span /><i>Searching your documents</i></div></div></div>}
               <div ref={endRef} />
             </div>
           )}
 
-          {error && <div className="notice error" role="alert"><b>!</b>{error}<button onClick={() => setError("")}>×</button></div>}
-          {notice && !error && <div className="notice success" role="status"><b>✓</b>{notice}<button onClick={() => setNotice("")}>×</button></div>}
+          {error && <div className="notice error" role="alert"><b>!</b>{error}<button onClick={() => setError("")}>Ã—</button></div>}
+          {notice && !error && <div className="notice success" role="status"><b>âœ“</b>{notice}<button onClick={() => setNotice("")}>Ã—</button></div>}
 
           <div className="composer-wrap">
             {!online && <div className="backend-hint">Start the backend server to upload and chat.</div>}
@@ -297,22 +297,24 @@ export default function HomePage() {
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={docs.length ? "Ask anything about your documents…" : "Add a PDF first to start a conversation"}
+                placeholder={docs.length ? "Ask anything about your documentsâ€¦" : "Add a PDF first to start a conversation"}
                 rows={1}
                 disabled={!online || !ollama || !docs.length || loading}
                 aria-label="Ask your documents"
               />
               <div className="composer-bottom">
                 <span className="grounding"><i /> Answers grounded in your PDFs</span>
-                <div><small>Enter to send · Shift + Enter for a new line</small>
-                  <button type="submit" aria-label="Send question" disabled={!question.trim() || !online || !docs.length || loading}>↑</button>
+                <div><small>Enter to send Â· Shift + Enter for a new line</small>
+                  <button type="submit" aria-label="Send question" disabled={!question.trim() || !online || !docs.length || loading}>â†‘</button>
                 </div>
               </div>
             </form>
-            <div className="disclaimer">Folio can make mistakes. Check cited pages for important details.</div>
+            <div className="disclaimer">FindexFlow can make mistakes. Check cited pages for important details.</div>
           </div>
         </section>
       </main>
     </div>
   );
 }
+
+

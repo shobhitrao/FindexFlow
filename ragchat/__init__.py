@@ -1,1 +1,1 @@
-"""Small, local-first PDF RAG chatbot."""
+﻿"""FindexFlow local-first AI knowledge engine."""

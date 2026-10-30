@@ -1,4 +1,4 @@
-
+﻿
 from __future__ import annotations
 
 import logging
@@ -61,7 +61,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(
-    title="PDF Knowledge Chat API",
+    title="FindexFlow API",
     description="Local-first PDF retrieval and chat API.",
     version="0.1.0",
     lifespan=lifespan,
@@ -341,3 +341,4 @@ async def chat(request: ChatRequest) -> ChatResponse:
             status_code=500,
             detail=f"Jawab generate nahi ho paya: {type(exc).__name__}. Backend logs check karo.",
         ) from exc
+
