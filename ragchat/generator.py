@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import re
 from typing import Iterator
 
@@ -191,7 +192,11 @@ def check_ollama(
     base_url: str = DEFAULT_BASE_URL,
     timeout: int = 10,
 ) -> tuple[bool, list[str], str | None]:
-    """Check Ollama availability and installed models."""
+    """Check Ollama availability and installed models (or cloud LLM if configured)."""
+    cloud_key = os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
+    if cloud_key:
+        cloud_model = os.getenv("CLOUD_LLM_MODEL", "llama-3.3-70b-versatile" if os.getenv("GROQ_API_KEY") else "gpt-4o-mini")
+        return True, [cloud_model, DEFAULT_MODEL, OLLAMA_MODEL_NAME], None
 
     try:
         api_base = _normalize_base_url(base_url)
@@ -220,6 +225,110 @@ def check_ollama(
         )
 
         return False, [], str(exc)
+
+
+def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] | None:
+    """Stream response from Groq or OpenAI if cloud API key is configured."""
+    groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
+    openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
+
+    if not groq_api_key and not openai_api_key:
+        return None
+
+    api_url = (
+        "https://api.groq.com/openai/v1/chat/completions"
+        if groq_api_key
+        else "https://api.openai.com/v1/chat/completions"
+    )
+    auth_key = groq_api_key or openai_api_key
+    cloud_model = os.getenv(
+        "CLOUD_LLM_MODEL",
+        "llama-3.3-70b-versatile" if groq_api_key else "gpt-4o-mini",
+    )
+
+    headers = {
+        "Authorization": f"Bearer {auth_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": cloud_model,
+        "messages": messages,
+        "temperature": 0.2,
+        "stream": True,
+    }
+
+    resp = requests.post(
+        api_url,
+        headers=headers,
+        json=payload,
+        stream=True,
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+
+    def _generator():
+        for line in resp.iter_lines():
+            if not line:
+                continue
+            decoded = line.decode("utf-8").strip()
+            if decoded.startswith("data: "):
+                raw_chunk = decoded[6:].strip()
+                if raw_chunk == "[DONE]":
+                    break
+                try:
+                    c_data = json.loads(raw_chunk)
+                    delta = (
+                        c_data.get("choices", [{}])[0]
+                        .get("delta", {})
+                        .get("content", "")
+                    )
+                    if delta:
+                        yield delta
+                except Exception:
+                    continue
+
+    return _generator()
+
+
+def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
+    """Get complete response from Groq or OpenAI if cloud API key is configured."""
+    groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
+    openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
+
+    if not groq_api_key and not openai_api_key:
+        return None
+
+    api_url = (
+        "https://api.groq.com/openai/v1/chat/completions"
+        if groq_api_key
+        else "https://api.openai.com/v1/chat/completions"
+    )
+    auth_key = groq_api_key or openai_api_key
+    cloud_model = os.getenv(
+        "CLOUD_LLM_MODEL",
+        "llama-3.3-70b-versatile" if groq_api_key else "gpt-4o-mini",
+    )
+
+    headers = {
+        "Authorization": f"Bearer {auth_key}",
+        "Content-Type": "application/json",
+    }
+    payload = {
+        "model": cloud_model,
+        "messages": messages,
+        "temperature": 0.2,
+        "stream": False,
+    }
+
+    resp = requests.post(
+        api_url,
+        headers=headers,
+        json=payload,
+        timeout=timeout,
+    )
+    resp.raise_for_status()
+    data = resp.json()
+    return data.get("choices", [{}])[0].get("message", {}).get("content", "")
 
 
 def generate_answer(
@@ -339,6 +448,19 @@ Follow the exact output format from the system instructions.
             "content": user_content,
         },
     ]
+
+    try:
+        cloud_answer = _call_cloud_llm(messages, timeout=timeout)
+        if cloud_answer:
+            cleaned_response = clean_model_output(cloud_answer)
+            doc_answer, general_answer = parse_sections(cleaned_response)
+            citations = extract_citations(doc_answer)
+            valid_citations = [c for c in citations if 1 <= c <= len(sources)]
+            if not valid_citations:
+                doc_answer = remove_citations(doc_answer)
+            return format_final_answer(doc_answer, general_answer, valid_citations)
+    except Exception as exc:
+        logger.warning("Cloud LLM generation failed, falling back to local: %s", exc)
 
     try:
 
@@ -593,6 +715,15 @@ Please answer using your general knowledge under '**General Knowledge**'."""
         },
         {"role": "user", "content": user_content},
     ]
+
+    try:
+        cloud_gen = _stream_cloud_llm(messages, timeout=timeout)
+        if cloud_gen is not None:
+            for token in cloud_gen:
+                yield token
+            return
+    except Exception as exc:
+        logger.warning("Cloud LLM streaming failed, falling back to local Ollama: %s", exc)
 
     api_base = _normalize_base_url(base_url)
 

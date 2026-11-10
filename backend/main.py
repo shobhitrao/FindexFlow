@@ -82,13 +82,22 @@ COOKIE_SECURE = (
     in {"1", "true", "yes"}
 )
 
-frontend_origin = os.getenv(
+COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
+if COOKIE_SAMESITE not in {"lax", "strict", "none"}:
+    COOKIE_SAMESITE = "lax"
+
+frontend_origins_raw = os.getenv(
     "FRONTEND_ORIGIN",
     "http://localhost:3000",
-).strip().rstrip("/")
+)
 
-ALLOWED_ORIGINS = {
-    frontend_origin,
+frontend_origins = {
+    orig.strip().rstrip("/")
+    for orig in frontend_origins_raw.split(",")
+    if orig.strip()
+}
+
+ALLOWED_ORIGINS = frontend_origins | {
     "http://localhost:3000",
     "http://127.0.0.1:3000",
 }
@@ -255,7 +264,7 @@ def set_session_cookie(
         max_age=SESSION_MAX_AGE,
         httponly=True,
         secure=COOKIE_SECURE,
-        samesite="lax",
+        samesite=COOKIE_SAMESITE,
         path="/",
     )
 
@@ -265,7 +274,7 @@ def clear_session_cookie(response: Response) -> None:
         key=SESSION_COOKIE_NAME,
         httponly=True,
         secure=COOKIE_SECURE,
-        samesite="lax",
+        samesite=COOKIE_SAMESITE,
         path="/",
     )
 

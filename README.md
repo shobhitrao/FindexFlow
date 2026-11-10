@@ -195,6 +195,35 @@ npm run build
 
 ---
 
+## ☁️ 24/7 Cloud Deployment (Zero Cost ₹0)
+
+FindexFlow is fully optimized for **₹0 free-tier cloud deployment** on **Vercel** (Frontend) and **Render** (Backend) with **Groq Cloud API** for ultra-fast, zero-RAM LLM streaming:
+
+### 1. Backend on Render.com (Free)
+1. Go to [Render Dashboard](https://dashboard.render.com/) → **New Web Service**.
+2. Connect your GitHub repository (`FindexFlow`).
+3. Set **Root Directory** to `rag-chatbot` (or leave empty if repo root is the app).
+4. Select **Python 3** runtime:
+   - **Build Command**: `pip install --upgrade pip && pip install -r requirements.txt`
+   - **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+5. Under **Environment Variables**, add:
+   - `FRONTEND_ORIGIN`: `https://findexflow.vercel.app,http://localhost:3000`
+   - `COOKIE_SECURE`: `true`
+   - `COOKIE_SAMESITE`: `none`
+   - `GROQ_API_KEY`: *(Your free key from [console.groq.com](https://console.groq.com/keys))*
+   - `CLOUD_LLM_MODEL`: `llama-3.3-70b-versatile` (or `qwen-2.5-32b`)
+6. Click **Deploy Web Service**. You will receive an API URL like `https://findexflow-backend.onrender.com`.
+
+### 2. Frontend on Vercel.com (Free)
+1. Go to [Vercel Dashboard](https://vercel.com/new) → Import your repository (`FindexFlow`).
+2. Set **Root Directory** to `rag-chatbot/frontend` (or `frontend`).
+3. Under **Environment Variables**, add:
+   - `NEXT_PUBLIC_API_URL`: `https://findexflow-backend.onrender.com`
+   - `BACKEND_URL`: `https://findexflow-backend.onrender.com`
+4. Click **Deploy**. Your app will be live at `https://findexflow.vercel.app` (or your chosen name) with free 24/7 SSL!
+
+---
+
 ## 🔒 Security & Data Privacy
 
 1. **Password Hashing**: Passwords hashed using modern **Argon2id** with salt generation via `pwdlib[argon2]`.
