@@ -8,3 +8,4 @@ sentence-transformers>=3.3,<6
 numpy>=1.26,<3
 requests>=2.31,<3
 python-dotenv>=1.0,<2
+pwdlib[argon2]>=0.2,<1

@@ -1,7 +1,7 @@
 
 from __future__ import annotations
 
-import logging
+import uuid
 from hashlib import sha256
 from pathlib import Path
 
@@ -10,83 +10,80 @@ from sentence_transformers import SentenceTransformer
 
 from .config import EMBEDDING_MODEL_NAME
 from .chunker import chunk_pages
+from .document_loader import extract_document_pages
 from .embeddings import encode_passages
-from .pdf_loader import extract_pdf_pages
 from .storage import get_document_by_hash, save_document
 
-logger = logging.getLogger("rag_chatbot")
 
-
-def index_pdf(
+def index_document(
     *,
     filename: str,
-    pdf_bytes: bytes,
+    file_bytes: bytes,
     model: SentenceTransformer,
+    user_id: str,
 ) -> dict:
-    """Extract, chunk, embed, and store a PDF document."""
+    """Extract, chunk, embed and save a document (.pdf, .docx, .txt, .md) for one user."""
 
-    if not isinstance(pdf_bytes, bytes) or not pdf_bytes:
-        raise ValueError("PDF file empty hai ya valid bytes nahi mile.")
+    if not user_id or not user_id.strip():
+        raise ValueError("Authenticated user_id is required.")
 
-    safe_filename = Path(filename or "").name
-    if not safe_filename:
-        raise ValueError("PDF filename valid nahi hai.")
+    if not file_bytes:
+        raise ValueError("File is empty.")
 
-    file_hash = sha256(pdf_bytes).hexdigest()
+    file_hash = sha256(file_bytes).hexdigest()
 
-    # Avoid indexing the same PDF more than once.
-    existing = get_document_by_hash(file_hash)
-    if existing:
-        return {"status": "duplicate", "document": existing}
-
-    # Extract text page by page.
-    pages = extract_pdf_pages(pdf_bytes)
-    if not pages:
-        raise ValueError("PDF se koi pages extract nahi hue.")
-
-    # Split extracted text into manageable chunks.
-    chunks = chunk_pages(pages, model.tokenizer)
-    if not chunks:
-        raise ValueError("PDF se index karne layak text nahi mila.")
-
-    # Generate embeddings for all chunks.
-    texts = [chunk["text"] for chunk in chunks]
-    vectors = np.asarray(
-        encode_passages(model, texts),
-        dtype=np.float32,
+    # Duplicate detection is restricted to the current user.
+    existing = get_document_by_hash(
+        file_hash,
+        user_id=user_id,
     )
 
-    if vectors.ndim != 2 or vectors.shape[0] != len(chunks):
+    if existing:
+        return {
+            "status": "duplicate",
+            "document": existing,
+        }
+
+    pages = extract_document_pages(filename, file_bytes)
+
+    chunks = chunk_pages(
+        pages,
+        model.tokenizer,
+    )
+
+    if not chunks:
         raise ValueError(
-            "Embedding count aur PDF chunks ki count match nahi karti."
+            "No indexable text chunks could be extracted from the document."
         )
 
-    if vectors.shape[1] == 0 or not np.isfinite(vectors).all():
-        raise ValueError("Valid embeddings generate nahi hui.")
+    vectors = encode_passages(
+        model,
+        [chunk["text"] for chunk in chunks],
+    )
 
-    # Save the document and its chunks.
+    doc_id = str(uuid.uuid4())
+
     save_document(
-        document_id=file_hash,
-        filename=safe_filename,
+        document_id=doc_id,
+        filename=Path(filename).name,
         sha256=file_hash,
         page_count=len(pages),
         chunks=chunks,
-        embeddings=vectors,
+        embeddings=np.asarray(
+            vectors,
+            dtype=np.float32,
+        ),
         embedding_model=EMBEDDING_MODEL_NAME,
-        byte_size=len(pdf_bytes),
+        byte_size=len(file_bytes),
+        user_id=user_id,
     )
 
-    document = get_document_by_hash(file_hash)
-    if not document:
-        raise RuntimeError(
-            "PDF index ho gayi, lekin database se document retrieve nahi hua."
-        )
-
-    logger.info(
-        "PDF indexed successfully: filename=%s pages=%s chunks=%s",
-        safe_filename,
-        len(pages),
-        len(chunks),
+    document = get_document_by_hash(
+        file_hash,
+        user_id=user_id,
     )
 
-    return {"status": "indexed", "document": document}
+    return {
+        "status": "indexed",
+        "document": document,
+    }

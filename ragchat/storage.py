@@ -1,29 +1,38 @@
-
 from __future__ import annotations
 
+import hashlib
 import json
+import secrets
 import sqlite3
 import uuid
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Iterator, Sequence
 
 import numpy as np
+from pwdlib import PasswordHash
 
 from .config import DATA_DIR, DATABASE_PATH
+
+
+password_hash = PasswordHash.recommended()
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 @contextmanager
 def connection() -> Iterator[sqlite3.Connection]:
     """Open a SQLite connection with foreign keys enabled."""
-
     DATA_DIR.mkdir(parents=True, exist_ok=True)
 
-    conn = sqlite3.connect(
-        str(DATABASE_PATH),
-        timeout=30,
-    )
+    conn = sqlite3.connect(str(DATABASE_PATH), timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys = ON")
     conn.execute("PRAGMA busy_timeout = 30000")
@@ -38,21 +47,204 @@ def connection() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
-def initialize_database() -> None:
-    """Create document, chunk, conversation and message tables."""
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {
+        row["name"]
+        for row in conn.execute(f"PRAGMA table_info({table})")
+    }
 
+
+def _has_unique_index(
+    conn: sqlite3.Connection,
+    table: str,
+    expected_columns: list[str],
+) -> bool:
+    """Check whether a table has a unique index on exact columns."""
+    indexes = conn.execute(
+        f"PRAGMA index_list({table})"
+    ).fetchall()
+
+    for index in indexes:
+        if not index["unique"]:
+            continue
+
+        index_name = index["name"].replace('"', '""')
+        rows = conn.execute(
+            f'PRAGMA index_info("{index_name}")'
+        ).fetchall()
+
+        columns = [row["name"] for row in rows]
+
+        if columns == expected_columns:
+            return True
+
+    return False
+
+
+def _migrate_documents_table() -> None:
+    """
+    Remove the old global UNIQUE(sha256) constraint.
+
+    New uniqueness rule:
+        UNIQUE(user_id, sha256)
+
+    Existing document IDs and chunks are preserved.
+    """
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(str(DATABASE_PATH), timeout=30)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA busy_timeout = 30000")
+
+    try:
+        # Foreign keys must be disabled before beginning the transaction.
+        conn.execute("PRAGMA foreign_keys = OFF")
+
+        conn.execute("BEGIN IMMEDIATE")
+
+        columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(documents)")
+        }
+
+        if "user_id" not in columns:
+            conn.execute(
+                "ALTER TABLE documents ADD COLUMN user_id TEXT REFERENCES users(id)"
+            )
+
+        has_global_unique = _has_unique_index(
+            conn,
+            "documents",
+            ["sha256"],
+        )
+
+        has_composite_unique = _has_unique_index(
+            conn,
+            "documents",
+            ["user_id", "sha256"],
+        )
+
+        if has_global_unique or not has_composite_unique:
+            conn.execute("DROP TABLE IF EXISTS documents_new")
+
+            conn.execute(
+                """
+                CREATE TABLE documents_new (
+                    id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    page_count INTEGER NOT NULL,
+                    chunk_count INTEGER NOT NULL,
+                    embedding_model TEXT NOT NULL,
+                    byte_size INTEGER NOT NULL,
+                    uploaded_at TEXT NOT NULL,
+                    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                    UNIQUE(user_id, sha256)
+                )
+                """
+            )
+
+            conn.execute(
+                """
+                INSERT INTO documents_new (
+                    id,
+                    filename,
+                    sha256,
+                    page_count,
+                    chunk_count,
+                    embedding_model,
+                    byte_size,
+                    uploaded_at,
+                    user_id
+                )
+                SELECT
+                    id,
+                    filename,
+                    sha256,
+                    page_count,
+                    chunk_count,
+                    embedding_model,
+                    byte_size,
+                    uploaded_at,
+                    user_id
+                FROM documents
+                """
+            )
+
+            conn.execute("DROP TABLE documents")
+            conn.execute(
+                "ALTER TABLE documents_new RENAME TO documents"
+            )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_documents_user
+            ON documents(user_id, uploaded_at DESC)
+            """
+        )
+
+        # Validate foreign keys before committing the migration.
+        violations = conn.execute(
+            "PRAGMA foreign_key_check"
+        ).fetchall()
+
+        if violations:
+            raise RuntimeError(
+                f"Database migration produced foreign-key violations: {violations}"
+            )
+
+        conn.commit()
+
+    except Exception:
+        conn.rollback()
+        raise
+
+    finally:
+        conn.close()
+
+
+def initialize_database() -> None:
+    """
+    Initialize authentication and application tables.
+
+    Existing documents, chunks, conversations and messages
+    are preserved. Legacy records remain unassigned until the
+    first account registers.
+    """
     with connection() as conn:
         conn.executescript(
             """
+            CREATE TABLE IF NOT EXISTS users (
+                id TEXT PRIMARY KEY,
+                email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                password_hash TEXT NOT NULL,
+                display_name TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS sessions (
+                id TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL
+                    REFERENCES users(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE,
+                expires_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_sessions_user
+                ON sessions(user_id);
+
             CREATE TABLE IF NOT EXISTS documents (
                 id TEXT PRIMARY KEY,
                 filename TEXT NOT NULL,
-                sha256 TEXT NOT NULL UNIQUE,
+                sha256 TEXT NOT NULL,
                 page_count INTEGER NOT NULL,
                 chunk_count INTEGER NOT NULL,
                 embedding_model TEXT NOT NULL,
                 byte_size INTEGER NOT NULL,
-                uploaded_at TEXT NOT NULL
+                uploaded_at TEXT NOT NULL,
+                user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                UNIQUE(user_id, sha256)
             );
 
             CREATE TABLE IF NOT EXISTS chunks (
@@ -71,12 +263,12 @@ def initialize_database() -> None:
             CREATE INDEX IF NOT EXISTS idx_chunks_page_number
                 ON chunks(page_number);
 
-
             CREATE TABLE IF NOT EXISTS conversations (
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL DEFAULT 'New conversation',
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                user_id TEXT REFERENCES users(id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS messages (
@@ -98,18 +290,401 @@ def initialize_database() -> None:
             """
         )
 
+        # Add ownership columns to databases created before authentication.
+        document_columns = _columns(conn, "documents")
+        if "user_id" not in document_columns:
+            conn.execute(
+                """
+                ALTER TABLE documents
+                ADD COLUMN user_id TEXT REFERENCES users(id)
+                """
+            )
+
+        conversation_columns = _columns(conn, "conversations")
+        if "user_id" not in conversation_columns:
+            conn.execute(
+                """
+                ALTER TABLE conversations
+                ADD COLUMN user_id TEXT REFERENCES users(id)
+                """
+            )
+
+        conn.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_conversations_user
+            ON conversations(user_id, updated_at DESC)
+            """
+        )
+
+    # Run separately because SQLite requires foreign_keys OFF
+    # before starting the table-rebuild transaction.
+    _migrate_documents_table()
+
+
+# ============================================================
+# AUTHENTICATION
+# ============================================================
+
+def create_user(
+    email: str,
+    password: str,
+    display_name: str,
+) -> dict:
+    """Register a user and assign legacy data to the first account."""
+    email = email.strip().lower()
+    display_name = " ".join(display_name.split())
+
+    if not email or "@" not in email:
+        raise ValueError("A valid email address is required.")
+
+    if len(password) < 8:
+        raise ValueError("Password must contain at least 8 characters.")
+
+    if len(password) > 128:
+        raise ValueError("Password is too long.")
+
+    if not display_name:
+        raise ValueError("Display name cannot be empty.")
+
+    user_id = str(uuid.uuid4())
+    hashed_password = password_hash.hash(password)
+    now = _now()
+
+    with connection() as conn:
+        existing = conn.execute(
+            "SELECT id FROM users WHERE email = ?",
+            (email,),
+        ).fetchone()
+
+        if existing:
+            raise ValueError("An account with this email already exists.")
+
+        user_count = conn.execute(
+            "SELECT COUNT(*) AS total FROM users"
+        ).fetchone()["total"]
+
+        conn.execute(
+            """
+            INSERT INTO users (
+                id, email, password_hash, display_name, created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (user_id, email, hashed_password, display_name, now),
+        )
+
+        # Only the first account receives old single-user records.
+        if user_count == 0:
+            conn.execute(
+                "UPDATE documents SET user_id = ? WHERE user_id IS NULL",
+                (user_id,),
+            )
+            conn.execute(
+                """
+                UPDATE conversations
+                SET user_id = ?
+                WHERE user_id IS NULL
+                """,
+                (user_id,),
+            )
+
+        row = conn.execute(
+            """
+            SELECT id, email, display_name, created_at
+            FROM users
+            WHERE id = ?
+            """,
+            (user_id,),
+        ).fetchone()
+
+    return dict(row)
+
+
+def authenticate_user(email: str, password: str) -> dict | None:
+    """Verify credentials without exposing password hashes."""
+    email = email.strip().lower()
+
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT * FROM users WHERE email = ?",
+            (email,),
+        ).fetchone()
+
+    if not row:
+        return None
+
+    try:
+        valid = password_hash.verify(password, row["password_hash"])
+    except Exception:
+        return None
+
+    if not valid:
+        return None
+
+    return {
+        "id": row["id"],
+        "email": row["email"],
+        "display_name": row["display_name"],
+        "created_at": row["created_at"],
+    }
+
+
+def create_session(
+    user_id: str,
+    days: int = 7,
+) -> tuple[str, dict]:
+    """Create a random session token; store only its hash."""
+    if not 1 <= days <= 30:
+        raise ValueError("Session duration must be between 1 and 30 days.")
+
+    token = secrets.token_urlsafe(48)
+    session_id = str(uuid.uuid4())
+
+    now = datetime.now(timezone.utc)
+    expires_at = (now + timedelta(days=days)).isoformat(
+        timespec="seconds"
+    )
+
+    with connection() as conn:
+        user = conn.execute(
+            "SELECT id FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if not user:
+            raise ValueError("User not found.")
+
+        conn.execute(
+            """
+            INSERT INTO sessions (
+                id, user_id, token_hash, expires_at, created_at
+            )
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                session_id,
+                user_id,
+                _hash_token(token),
+                expires_at,
+                now.isoformat(timespec="seconds"),
+            ),
+        )
+
+    return token, {
+        "id": session_id,
+        "user_id": user_id,
+        "expires_at": expires_at,
+    }
+
+
+def get_user_by_session(token: str) -> dict | None:
+    """Resolve an active session to its user."""
+    if not token:
+        return None
+
+    now = _now()
+
+    with connection() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                u.id,
+                u.email,
+                u.display_name,
+                u.created_at
+            FROM sessions AS s
+            JOIN users AS u ON u.id = s.user_id
+            WHERE s.token_hash = ?
+              AND s.expires_at > ?
+            """,
+            (_hash_token(token), now),
+        ).fetchone()
+
+        if not row:
+            conn.execute(
+                "DELETE FROM sessions WHERE expires_at <= ?",
+                (now,),
+            )
+
+    return dict(row) if row else None
+
+
+def delete_session(token: str) -> None:
+    """Revoke one session."""
+    if not token:
+        return
+
+    with connection() as conn:
+        conn.execute(
+            "DELETE FROM sessions WHERE token_hash = ?",
+            (_hash_token(token),),
+        )
+
+
+def delete_user_sessions(user_id: str) -> None:
+    """Revoke every session belonging to a user."""
+    with connection() as conn:
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ?",
+            (user_id,),
+        )
+
+
+def update_user_password(
+    user_id: str,
+    current_password: str,
+    new_password: str,
+) -> None:
+    """Verify current password and update to new password hash."""
+    if not user_id:
+        raise ValueError("User ID required.")
+
+    if not current_password:
+        raise ValueError("Current password required.")
+
+    if len(new_password) < 8:
+        raise ValueError("New password must be at least 8 characters long.")
+
+    if len(new_password) > 128:
+        raise ValueError("Password exceeds maximum allowed length.")
+
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT password_hash FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError("User account not found.")
+
+        try:
+            valid = password_hash.verify(current_password, row["password_hash"])
+        except Exception:
+            valid = False
+
+        if not valid:
+            raise ValueError("Current password is incorrect.")
+
+        if current_password == new_password:
+            raise ValueError("New password must be different from current password.")
+
+        new_hash = password_hash.hash(new_password)
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (new_hash, user_id),
+        )
+
+
+def reset_user_password(
+    email: str,
+    new_password: str,
+) -> None:
+    """Reset user password using registered email address."""
+    clean_email = (email or "").strip().lower()
+    if not clean_email or "@" not in clean_email:
+        raise ValueError("Valid email address required.")
+
+    if len(new_password) < 8:
+        raise ValueError("New password must be at least 8 characters long.")
+
+    if len(new_password) > 128:
+        raise ValueError("Password exceeds maximum allowed length.")
+
+    with connection() as conn:
+        row = conn.execute(
+            "SELECT id FROM users WHERE email = ?",
+            (clean_email,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError("No account found registered with this email address.")
+
+        user_id = row["id"]
+        new_hash = password_hash.hash(new_password)
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (new_hash, user_id),
+        )
+        conn.execute(
+            "DELETE FROM sessions WHERE user_id = ?",
+            (user_id,),
+        )
+
+
+def update_user_profile(
+    user_id: str,
+    display_name: str,
+) -> dict:
+    """Update user display name."""
+    if not user_id:
+        raise ValueError("User ID required.")
+
+    clean_name = " ".join(display_name.strip().split())
+    if not clean_name:
+        raise ValueError("Display name cannot be empty.")
+
+    if len(clean_name) > 60:
+        raise ValueError("Display name must not exceed 60 characters.")
+
+    with connection() as conn:
+        conn.execute(
+            "UPDATE users SET display_name = ? WHERE id = ?",
+            (clean_name, user_id),
+        )
+        row = conn.execute(
+            "SELECT id, email, display_name, created_at FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if not row:
+            raise ValueError("User account not found.")
+
+        return dict(row)
+
+
+def clear_all_conversations(user_id: str) -> int:
+    """Delete all conversations and their associated messages for a user."""
+    if not user_id:
+        return 0
+    with connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM conversations WHERE user_id = ?",
+            (user_id,),
+        )
+        return cursor.rowcount
+
+
+def clear_all_documents(user_id: str) -> int:
+    """Delete all documents and their associated chunks for a user."""
+    if not user_id:
+        return 0
+    with connection() as conn:
+        cursor = conn.execute(
+            "DELETE FROM documents WHERE user_id = ?",
+            (user_id,),
+        )
+        return cursor.rowcount
+
 
 # ============================================================
 # DOCUMENT MANAGEMENT
 # ============================================================
 
-def get_document_by_hash(sha256: str) -> dict | None:
-    """Find a previously indexed document by its content hash."""
+def get_document_by_hash(
+    sha256: str,
+    user_id: str | None = None,
+) -> dict | None:
+    if not user_id:
+        return None
 
     with connection() as conn:
         row = conn.execute(
-            "SELECT * FROM documents WHERE sha256 = ?",
-            (sha256,),
+            """
+            SELECT *
+            FROM documents
+            WHERE sha256 = ? AND user_id = ?
+            """,
+            (sha256, user_id),
         ).fetchone()
 
     return dict(row) if row else None
@@ -125,21 +700,19 @@ def save_document(
     embeddings: np.ndarray,
     embedding_model: str,
     byte_size: int,
+    user_id: str | None = None,
 ) -> None:
-    """Save a document and its embeddings in one transaction."""
+    if not user_id:
+        raise ValueError("user_id is required to save a document.")
 
     if not filename.strip():
         raise ValueError("Document filename cannot be empty.")
-
     if not sha256.strip():
         raise ValueError("Document SHA-256 cannot be empty.")
-
     if page_count < 1:
         raise ValueError("Document must contain at least one page.")
-
     if byte_size < 1:
         raise ValueError("Document size must be positive.")
-
     if not embedding_model.strip():
         raise ValueError("Embedding model name cannot be empty.")
 
@@ -147,15 +720,10 @@ def save_document(
 
     if embeddings.ndim != 2:
         raise ValueError("Embeddings must be a two-dimensional array.")
-
     if len(chunks) != embeddings.shape[0]:
-        raise ValueError(
-            "Chunk count and embedding count do not match."
-        )
-
+        raise ValueError("Chunk count and embedding count do not match.")
     if not chunks:
         raise ValueError("Cannot save a document without chunks.")
-
     if not np.all(np.isfinite(embeddings)):
         raise ValueError("Embeddings contain invalid numeric values.")
 
@@ -164,52 +732,55 @@ def save_document(
             not isinstance(chunk.get("text"), str)
             or not chunk["text"].strip()
         ):
-            raise ValueError(
-                "Every chunk must contain non-empty text."
-            )
+            raise ValueError("Every chunk must contain non-empty text.")
 
         page_number = int(chunk["page_number"])
-
         if not 1 <= page_number <= page_count:
-            raise ValueError(
-                f"Invalid chunk page number: {page_number}."
-            )
+            raise ValueError(f"Invalid chunk page number: {page_number}.")
 
-    uploaded_at = datetime.now(timezone.utc).isoformat(
-        timespec="seconds"
-    )
+    uploaded_at = _now()
 
     with connection() as conn:
         with conn:
+            user = conn.execute(
+                "SELECT id FROM users WHERE id = ?",
+                (user_id,),
+            ).fetchone()
+
+            if not user:
+                raise ValueError("Invalid document owner.")
+
+            # Replace only this user's document with the same filename
+            # or identical file hash. Other users' copies are untouched.
             existing = conn.execute(
                 """
                 SELECT id
                 FROM documents
-                WHERE filename = ? COLLATE NOCASE
-                   OR sha256 = ?
+                WHERE user_id = ?
+                  AND (
+                    filename = ? COLLATE NOCASE
+                    OR sha256 = ?
+                  )
                 """,
-                (filename, sha256),
+                (user_id, filename, sha256),
             ).fetchall()
 
             for row in existing:
                 conn.execute(
-                    "DELETE FROM documents WHERE id = ?",
-                    (row["id"],),
+                    """
+                    DELETE FROM documents
+                    WHERE id = ? AND user_id = ?
+                    """,
+                    (row["id"], user_id),
                 )
 
             conn.execute(
                 """
                 INSERT INTO documents (
-                    id,
-                    filename,
-                    sha256,
-                    page_count,
-                    chunk_count,
-                    embedding_model,
-                    byte_size,
-                    uploaded_at
+                    id, filename, sha256, page_count, chunk_count,
+                    embedding_model, byte_size, uploaded_at, user_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     document_id,
@@ -220,17 +791,14 @@ def save_document(
                     embedding_model,
                     byte_size,
                     uploaded_at,
+                    user_id,
                 ),
             )
 
             conn.executemany(
                 """
                 INSERT INTO chunks (
-                    document_id,
-                    page_number,
-                    ordinal,
-                    text,
-                    embedding
+                    document_id, page_number, ordinal, text, embedding
                 )
                 VALUES (?, ?, ?, ?, ?)
                 """,
@@ -247,51 +815,93 @@ def save_document(
             )
 
 
-def list_documents() -> list[dict]:
-    """Return indexed documents, newest first."""
+def list_documents(user_id: str | None = None) -> list[dict]:
+    if not user_id:
+        return []
 
     with connection() as conn:
         rows = conn.execute(
             """
             SELECT *
             FROM documents
+            WHERE user_id = ?
             ORDER BY uploaded_at DESC, filename COLLATE NOCASE
-            """
+            """,
+            (user_id,),
         ).fetchall()
 
     return [dict(row) for row in rows]
 
 
-def delete_document(document_id: str) -> None:
-    """Delete a document and cascade-delete its chunks."""
+def delete_document(
+    document_id: str,
+    user_id: str | None = None,
+) -> bool:
+    if not user_id:
+        return False
 
     with connection() as conn:
-        with conn:
-            conn.execute(
-                "DELETE FROM documents WHERE id = ?",
-                (document_id,),
-            )
+        cursor = conn.execute(
+            """
+            DELETE FROM documents
+            WHERE id = ? AND user_id = ?
+            """,
+            (document_id, user_id),
+        )
+
+    return cursor.rowcount > 0
 
 
-def get_all_chunks() -> list[dict]:
-    """Return all indexed chunks and their source filenames."""
+def get_document(
+    document_id: str,
+    user_id: str | None = None,
+) -> dict | None:
+    """Fetch a document by its ID and user ownership."""
+    if not user_id or not document_id:
+        return None
 
     with connection() as conn:
-        rows = conn.execute(
+        row = conn.execute(
             """
-            SELECT
-                c.id,
-                c.document_id,
-                c.page_number,
-                c.ordinal,
-                c.text,
-                c.embedding,
-                d.filename
-            FROM chunks AS c
-            JOIN documents AS d ON d.id = c.document_id
-            ORDER BY d.filename COLLATE NOCASE, c.ordinal
-            """
-        ).fetchall()
+            SELECT *
+            FROM documents
+            WHERE id = ? AND user_id = ?
+            """,
+            (document_id, user_id),
+        ).fetchone()
+
+    return dict(row) if row else None
+
+
+def get_all_chunks(
+    user_id: str | None = None,
+    document_id: str | None = None,
+) -> list[dict]:
+    if not user_id:
+        return []
+
+    query = """
+        SELECT
+            c.id,
+            c.document_id,
+            c.page_number,
+            c.ordinal,
+            c.text,
+            c.embedding,
+            d.filename
+        FROM chunks AS c
+        JOIN documents AS d ON d.id = c.document_id
+        WHERE d.user_id = ?
+    """
+    params: list[str] = [user_id]
+    if document_id:
+        query += " AND c.document_id = ?"
+        params.append(document_id)
+
+    query += " ORDER BY d.filename COLLATE NOCASE, c.ordinal"
+
+    with connection() as conn:
+        rows = conn.execute(query, tuple(params)).fetchall()
 
     return [dict(row) for row in rows]
 
@@ -302,38 +912,48 @@ def get_all_chunks() -> list[dict]:
 
 def create_conversation(
     title: str = "New conversation",
+    user_id: str | None = None,
 ) -> dict:
-    """Create a new conversation."""
+    if not user_id:
+        raise ValueError("user_id is required to create a conversation.")
 
     conversation_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat(
-        timespec="seconds"
-    )
+    now = _now()
 
     with connection() as conn:
+        user = conn.execute(
+            "SELECT id FROM users WHERE id = ?",
+            (user_id,),
+        ).fetchone()
+
+        if not user:
+            raise ValueError("Invalid conversation owner.")
+
         conn.execute(
             """
             INSERT INTO conversations (
-                id,
-                title,
-                created_at,
-                updated_at
+                id, title, created_at, updated_at, user_id
             )
-            VALUES (?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (conversation_id, title, now, now),
+            (conversation_id, title, now, now, user_id),
         )
 
         row = conn.execute(
-            "SELECT * FROM conversations WHERE id = ?",
-            (conversation_id,),
+            """
+            SELECT *
+            FROM conversations
+            WHERE id = ? AND user_id = ?
+            """,
+            (conversation_id, user_id),
         ).fetchone()
 
     return dict(row)
 
 
-def list_conversations() -> list[dict]:
-    """Return conversations, newest activity first."""
+def list_conversations(user_id: str | None = None) -> list[dict]:
+    if not user_id:
+        return []
 
     with connection() as conn:
         rows = conn.execute(
@@ -344,9 +964,11 @@ def list_conversations() -> list[dict]:
             FROM conversations AS c
             LEFT JOIN messages AS m
                 ON m.conversation_id = c.id
+            WHERE c.user_id = ?
             GROUP BY c.id
             ORDER BY c.updated_at DESC
-            """
+            """,
+            (user_id,),
         ).fetchall()
 
     return [dict(row) for row in rows]
@@ -354,17 +976,19 @@ def list_conversations() -> list[dict]:
 
 def get_conversation(
     conversation_id: str,
+    user_id: str | None = None,
 ) -> dict | None:
-    """Get a conversation with all its messages."""
+    if not user_id:
+        return None
 
     with connection() as conn:
         conversation = conn.execute(
             """
             SELECT *
             FROM conversations
-            WHERE id = ?
+            WHERE id = ? AND user_id = ?
             """,
-            (conversation_id,),
+            (conversation_id, user_id),
         ).fetchone()
 
         if not conversation:
@@ -396,28 +1020,20 @@ def add_message(
     role: str,
     content: str,
     sources: list[dict] | None = None,
+    user_id: str | None = None,
 ) -> dict:
-    """Save a message and update conversation activity."""
-
     if role not in ("user", "assistant"):
-        raise ValueError(
-            "Role must be 'user' or 'assistant'."
-        )
+        raise ValueError("Role must be 'user' or 'assistant'.")
 
     if not content.strip():
-        raise ValueError(
-            "Message content cannot be empty."
-        )
+        raise ValueError("Message content cannot be empty.")
+
+    if not user_id:
+        raise ValueError("user_id is required to save a message.")
 
     message_id = str(uuid.uuid4())
-    now = datetime.now(timezone.utc).isoformat(
-        timespec="seconds"
-    )
-
-    sources_json = json.dumps(
-        sources or [],
-        ensure_ascii=False,
-    )
+    now = _now()
+    sources_json = json.dumps(sources or [], ensure_ascii=False)
 
     with connection() as conn:
         with conn:
@@ -425,9 +1041,9 @@ def add_message(
                 """
                 SELECT title
                 FROM conversations
-                WHERE id = ?
+                WHERE id = ? AND user_id = ?
                 """,
-                (conversation_id,),
+                (conversation_id, user_id),
             ).fetchone()
 
             if not conversation:
@@ -436,12 +1052,7 @@ def add_message(
             conn.execute(
                 """
                 INSERT INTO messages (
-                    id,
-                    conversation_id,
-                    role,
-                    content,
-                    sources,
-                    created_at
+                    id, conversation_id, role, content, sources, created_at
                 )
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
@@ -455,103 +1066,91 @@ def add_message(
                 ),
             )
 
-            if (
-                role == "user"
-                and conversation["title"] == "New conversation"
-            ):
+            if role == "user" and conversation["title"] == "New conversation":
                 title = " ".join(content.split())[:60]
 
                 conn.execute(
                     """
                     UPDATE conversations
                     SET title = ?, updated_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND user_id = ?
                     """,
-                    (title, now, conversation_id),
+                    (title, now, conversation_id, user_id),
                 )
             else:
                 conn.execute(
                     """
                     UPDATE conversations
                     SET updated_at = ?
-                    WHERE id = ?
+                    WHERE id = ? AND user_id = ?
                     """,
-                    (now, conversation_id),
+                    (now, conversation_id, user_id),
                 )
 
             row = conn.execute(
-                """
-                SELECT *
-                FROM messages
-                WHERE id = ?
-                """,
+                "SELECT * FROM messages WHERE id = ?",
                 (message_id,),
             ).fetchone()
 
     result = dict(row)
     result["sources"] = json.loads(result["sources"])
-
     return result
 
 
 def rename_conversation(
     conversation_id: str,
     title: str,
+    user_id: str | None = None,
 ) -> dict | None:
-    """Rename an existing conversation."""
-
-    title = " ".join(title.split())
+    title = " ".join(title.split())[:100]
 
     if not title:
-        raise ValueError(
-            "Conversation title cannot be empty."
-        )
+        raise ValueError("Conversation title cannot be empty.")
 
-    title = title[:100]
+    if not user_id:
+        return None
 
-    now = datetime.now(timezone.utc).isoformat(
-        timespec="seconds"
-    )
+    now = _now()
 
     with connection() as conn:
-        with conn:
-            cursor = conn.execute(
-                """
-                UPDATE conversations
-                SET title = ?, updated_at = ?
-                WHERE id = ?
-                """,
-                (title, now, conversation_id),
-            )
+        cursor = conn.execute(
+            """
+            UPDATE conversations
+            SET title = ?, updated_at = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (title, now, conversation_id, user_id),
+        )
 
-            if cursor.rowcount == 0:
-                return None
+        if cursor.rowcount == 0:
+            return None
 
-            row = conn.execute(
-                """
-                SELECT *
-                FROM conversations
-                WHERE id = ?
-                """,
-                (conversation_id,),
-            ).fetchone()
+        row = conn.execute(
+            """
+            SELECT *
+            FROM conversations
+            WHERE id = ? AND user_id = ?
+            """,
+            (conversation_id, user_id),
+        ).fetchone()
 
     return dict(row)
 
 
 def delete_conversation(
     conversation_id: str,
+    user_id: str | None = None,
 ) -> bool:
-    """Delete a conversation and its messages."""
+    if not user_id:
+        return False
 
     with connection() as conn:
-        with conn:
-            cursor = conn.execute(
-                """
-                DELETE FROM conversations
-                WHERE id = ?
-                """,
-                (conversation_id,),
-            )
+        cursor = conn.execute(
+            """
+            DELETE FROM conversations
+            WHERE id = ? AND user_id = ?
+            """,
+            (conversation_id, user_id),
+        )
 
     return cursor.rowcount > 0

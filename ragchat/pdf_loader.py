@@ -16,10 +16,10 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
     """
 
     if not isinstance(pdf_bytes, bytes) or not pdf_bytes:
-        raise ValueError("PDF file khaali hai.")
+        raise ValueError("The PDF file is empty.")
 
     if b"%PDF-" not in pdf_bytes[:1024]:
-        raise ValueError("Yeh valid PDF file nahi lagti.")
+        raise ValueError("The uploaded file does not appear to be a valid PDF.")
 
     try:
         reader = PdfReader(
@@ -32,16 +32,16 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
                 unlocked = reader.decrypt("")
             except Exception as exc:
                 raise ValueError(
-                    "PDF password-protected hai. Pehle password hatao."
+                    "The PDF is password-protected. Please remove the password and try again."
                 ) from exc
 
             if not unlocked:
                 raise ValueError(
-                    "PDF password-protected hai. Pehle password hatao."
+                    "The PDF is password-protected. Please remove the password and try again."
                 )
 
         if len(reader.pages) == 0:
-            raise ValueError("PDF mein koi page nahi hai.")
+            raise ValueError("The PDF file contains no pages.")
 
         pages: list[dict] = []
 
@@ -50,7 +50,7 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
                 text = (page.extract_text() or "").strip()
             except Exception as exc:
                 raise ValueError(
-                    f"PDF ke page {page_number} ka text extract nahi hua."
+                    f"Failed to extract text from PDF page {page_number}."
                 ) from exc
 
             pages.append(
@@ -65,18 +65,18 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
 
     except (PdfReadError, OSError, EOFError) as exc:
         raise ValueError(
-            "PDF padhne mein dikkat hui; file corrupt ho sakti hai."
+            "Failed to read PDF; the file may be corrupted."
         ) from exc
 
     except Exception as exc:
         raise ValueError(
-            "PDF read nahi ho payi. File corrupt ya unsupported ho sakti hai."
+            "Could not read PDF. The file may be corrupted or unsupported."
         ) from exc
 
     if not any(page["text"] for page in pages):
         raise ValueError(
-            "PDF se selectable text nahi mila. Shayad yeh scanned PDF hai; "
-            "OCR abhi supported nahi hai."
+            "No selectable text found in the PDF. Image-based or scanned PDFs "
+            "requiring OCR are not currently supported."
         )
 
     return pages

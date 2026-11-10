@@ -1,6 +1,7 @@
-﻿
+
 from __future__ import annotations
 
+import json
 import logging
 import os
 import re
@@ -10,8 +11,17 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import (
+    Depends,
+    FastAPI,
+    File,
+    HTTPException,
+    Request,
+    Response,
+    UploadFile,
+)
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -22,21 +32,37 @@ from ragchat.config import (
     OLLAMA_MODEL_NAME,
 )
 from ragchat.embeddings import load_embedding_model
-from ragchat.generator import NO_ANSWER, check_ollama, generate_answer
-from ragchat.ingest import index_pdf
+from ragchat.generator import check_ollama, generate_answer, generate_answer_stream
+from ragchat.ingest import index_document
 from ragchat.retrieval import retrieve
 from ragchat.storage import (
     add_message,
+    authenticate_user,
+    clear_all_conversations,
+    clear_all_documents,
     create_conversation,
+    create_session,
+    create_user,
     delete_conversation,
     delete_document,
+    delete_session,
+    delete_user_sessions,
     get_conversation,
+    get_document,
+    get_user_by_session,
     initialize_database,
     list_conversations,
     list_documents,
     rename_conversation,
+    reset_user_password,
+    update_user_password,
+    update_user_profile,
 )
 
+
+# ============================================================
+# LOGGING AND CONFIGURATION
+# ============================================================
 
 logging.basicConfig(
     level=logging.INFO,
@@ -47,16 +73,62 @@ logger = logging.getLogger("findexflow")
 
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
+SESSION_COOKIE_NAME = "findexflow_session"
+SESSION_DAYS = 7
+SESSION_MAX_AGE = SESSION_DAYS * 24 * 60 * 60
+
+COOKIE_SECURE = (
+    os.getenv("COOKIE_SECURE", "false").strip().lower()
+    in {"1", "true", "yes"}
+)
+
+frontend_origin = os.getenv(
+    "FRONTEND_ORIGIN",
+    "http://localhost:3000",
+).strip().rstrip("/")
+
+ALLOWED_ORIGINS = {
+    frontend_origin,
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+}
+
 
 # ============================================================
 # REQUEST / RESPONSE MODELS
 # ============================================================
+
+class RegisterRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=8, max_length=128)
+    display_name: str = Field(min_length=1, max_length=80)
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class ResetPasswordRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=254)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class UpdateProfileRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=60)
+
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=4, ge=1, le=8)
     minimum_score: float = Field(default=0.35, ge=0.0, le=0.9)
     conversation_id: str | None = None
+    document_id: str | None = None
 
 
 class SourceResponse(BaseModel):
@@ -100,54 +172,405 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="FindexFlow API",
-    description="Local-first PDF retrieval and chat API.",
-    version="0.2.0",
+    description="Secure, local-first PDF retrieval and chat API.",
+    version="0.3.0",
     lifespan=lifespan,
-)
-
-
-frontend_origin = os.getenv(
-    "FRONTEND_ORIGIN",
-    "http://localhost:3000",
 )
 
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        frontend_origin,
-        "http://127.0.0.1:3000",
-    ],
-    allow_credentials=False,
+    allow_origins=sorted(ALLOWED_ORIGINS),
+    allow_credentials=True,
     allow_methods=[
         "GET",
         "POST",
         "PATCH",
         "DELETE",
     ],
-    allow_headers=["Content-Type"],
+    allow_headers=[
+        "Content-Type",
+    ],
 )
 
 
+# Reject unsafe cross-origin requests when using an
+# authenticated browser session.
+@app.middleware("http")
+async def protect_session_requests(request: Request, call_next):
+    unsafe_methods = {"POST", "PUT", "PATCH", "DELETE"}
+
+    if (
+        request.method in unsafe_methods
+        and SESSION_COOKIE_NAME in request.cookies
+    ):
+        origin = request.headers.get("origin")
+
+        if not origin or origin.rstrip("/") not in ALLOWED_ORIGINS:
+            return Response(
+                content='{"detail":"Invalid request origin."}',
+                status_code=403,
+                media_type="application/json",
+            )
+
+    return await call_next(request)
+
+
 # ============================================================
-# HEALTH CHECK
+# AUTHENTICATION HELPERS
 # ============================================================
+
+async def get_current_user(request: Request) -> dict[str, Any]:
+    """Resolve the authenticated user from the HTTP-only cookie."""
+
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+
+    if not token:
+        raise HTTPException(
+            status_code=401,
+            detail="Login required.",
+        )
+
+    user = await run_in_threadpool(
+        get_user_by_session,
+        token,
+    )
+
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Session expired or invalid. Please login again.",
+        )
+
+    return user
+
+
+def set_session_cookie(
+    response: Response,
+    token: str,
+) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        max_age=SESSION_MAX_AGE,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+
+
+def clear_session_cookie(response: Response) -> None:
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
+        httponly=True,
+        secure=COOKIE_SECURE,
+        samesite="lax",
+        path="/",
+    )
+
+
+def public_user(user: dict[str, Any]) -> dict[str, Any]:
+    """Return only safe user fields."""
+
+    return {
+        "id": user["id"],
+        "email": user["email"],
+        "display_name": user["display_name"],
+        "created_at": user["created_at"],
+    }
+
+
+# ============================================================
+# AUTHENTICATION APIs
+# ============================================================
+
+@app.post("/api/auth/register")
+async def register(
+    request: RegisterRequest,
+    response: Response,
+) -> dict[str, Any]:
+    """Create a new account and start a session."""
+
+    try:
+        user = await run_in_threadpool(
+            create_user,
+            request.email,
+            request.password,
+            request.display_name,
+        )
+
+        token, _ = await run_in_threadpool(
+            create_session,
+            user["id"],
+            SESSION_DAYS,
+        )
+
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=409,
+            detail=str(exc),
+        ) from exc
+
+    except Exception as exc:
+        logger.exception("Account registration failed.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Account registration failed.",
+        ) from exc
+
+    set_session_cookie(response, token)
+
+    logger.info(
+        "New account registered | user_id=%s",
+        user["id"],
+    )
+
+    return {
+        "status": "registered",
+        "user": public_user(user),
+    }
+
+
+@app.post("/api/auth/login")
+async def login(
+    request: LoginRequest,
+    response: Response,
+) -> dict[str, Any]:
+    """Authenticate credentials and issue a session cookie."""
+
+    user = await run_in_threadpool(
+        authenticate_user,
+        request.email,
+        request.password,
+    )
+
+    if not user:
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid email or password.",
+        )
+
+    try:
+        token, _ = await run_in_threadpool(
+            create_session,
+            user["id"],
+            SESSION_DAYS,
+        )
+
+    except Exception as exc:
+        logger.exception("Session creation failed.")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Could not create login session.",
+        ) from exc
+
+    set_session_cookie(response, token)
+
+    logger.info(
+        "User logged in | user_id=%s",
+        user["id"],
+    )
+
+    return {
+        "status": "logged_in",
+        "user": public_user(user),
+    }
+
+
+@app.post("/api/auth/logout")
+async def logout(
+    request: Request,
+    response: Response,
+) -> dict[str, str]:
+    """Revoke the current session."""
+
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+
+    if token:
+        await run_in_threadpool(
+            delete_session,
+            token,
+        )
+
+    clear_session_cookie(response)
+
+    return {
+        "status": "logged_out",
+    }
+
+
+@app.get("/api/auth/me")
+async def current_user(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return the currently authenticated user."""
+
+    return {
+        "authenticated": True,
+        "user": public_user(user),
+    }
+
+
+@app.post("/api/auth/change-password")
+async def change_password(
+    request: ChangePasswordRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, str]:
+    """Change user password after verifying current credentials."""
+    try:
+        await run_in_threadpool(
+            update_user_password,
+            user["id"],
+            request.current_password,
+            request.new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.exception("Password update failed | user_id=%s", user["id"])
+        raise HTTPException(
+            status_code=500,
+            detail="An error occurred while updating the password. Please try again.",
+        ) from exc
+
+    return {
+        "status": "password_updated",
+        "message": "Password has been successfully updated.",
+    }
+
+
+@app.post("/api/auth/reset-password")
+async def reset_password(
+    request: ResetPasswordRequest,
+) -> dict[str, str]:
+    """Reset user password using registered email."""
+    try:
+        await run_in_threadpool(
+            reset_user_password,
+            request.email,
+            request.new_password,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.exception("Password reset failed | email=%s", request.email)
+        raise HTTPException(
+            status_code=500,
+            detail="An error occurred while resetting the password. Please try again.",
+        ) from exc
+
+    return {
+        "status": "password_reset",
+        "message": "Password has been successfully reset. Please sign in with your new password.",
+    }
+
+
+@app.patch("/api/auth/profile")
+async def update_profile(
+    request: UpdateProfileRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Update user display name."""
+    try:
+        updated = await run_in_threadpool(
+            update_user_profile,
+            user["id"],
+            request.display_name,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=400,
+            detail=str(exc),
+        ) from exc
+    except Exception as exc:
+        logger.exception("Profile update failed | user_id=%s", user["id"])
+        raise HTTPException(
+            status_code=500,
+            detail="An error occurred while updating the profile.",
+        ) from exc
+
+    return {
+        "status": "profile_updated",
+        "user": public_user(updated),
+    }
+
+
+@app.post("/api/auth/logout-all")
+async def logout_all(
+    response: Response,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, str]:
+    """Revoke all sessions for the user and clear cookie."""
+    await run_in_threadpool(
+        delete_user_sessions,
+        user["id"],
+    )
+    clear_session_cookie(response)
+    return {
+        "status": "logged_out_all",
+        "message": "All active sessions have been revoked.",
+    }
+
+
+# ============================================================
+# ROOT & HEALTH CHECK
+# ============================================================
+
+@app.get("/", include_in_schema=False)
+async def root() -> dict[str, Any]:
+    return {
+        "name": "FindexFlow API",
+        "status": "online",
+        "version": "0.3.0",
+        "docs_url": "/docs",
+        "health_url": "/api/health",
+        "frontend_url": "http://localhost:3000",
+        "message": "FindexFlow backend is running smoothly. Visit /docs for API documentation.",
+    }
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+async def favicon() -> Response:
+    return Response(status_code=204)
+
+
+_last_health_check_time: float = 0.0
+_last_health_check_result: dict[str, Any] = {}
+HEALTH_CHECK_TTL_SECONDS: float = 10.0
+
 
 @app.get("/api/health")
 async def health() -> dict[str, Any]:
+    global _last_health_check_time, _last_health_check_result
+    now = time.time()
+    if _last_health_check_result and (now - _last_health_check_time) < HEALTH_CHECK_TTL_SECONDS:
+        return _last_health_check_result
+
     try:
         ollama_ready, models, _ = await run_in_threadpool(
             check_ollama,
             OLLAMA_BASE_URL,
         )
 
-        return {
+        result = {
             "status": "ok",
             "ollama_available": ollama_ready,
             "configured_model_available": (
                 OLLAMA_MODEL_NAME in models
             ),
         }
+        _last_health_check_time = now
+        _last_health_check_result = result
+        return result
 
     except Exception:
         logger.exception("Health check failed")
@@ -164,8 +587,13 @@ async def health() -> dict[str, Any]:
 # ============================================================
 
 @app.get("/api/documents")
-async def get_documents() -> list[dict[str, Any]]:
-    documents = await run_in_threadpool(list_documents)
+async def get_documents(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+    documents = await run_in_threadpool(
+        list_documents,
+        user_id=user["id"],
+    )
 
     return [
         {
@@ -183,33 +611,55 @@ async def get_documents() -> list[dict[str, Any]]:
 @app.post("/api/documents/upload")
 async def upload_document(
     file: UploadFile = File(...),
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
 
     filename = Path(
         (file.filename or "upload.pdf").replace("\\", "/")
     ).name
 
-    if not filename.lower().endswith(".pdf"):
+    ext = Path(filename).suffix.lower()
+    allowed_extensions = {".pdf", ".docx", ".txt", ".md", ".markdown"}
+
+    if ext not in allowed_extensions:
         raise HTTPException(
             status_code=415,
-            detail="Sirf PDF files upload karo.",
+            detail="Only PDF, Word (.docx), and Text (.txt, .md) files are supported for upload.",
         )
 
     try:
-        pdf_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        file_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
     finally:
         await file.close()
 
-    if not pdf_bytes:
+    if not file_bytes:
         raise HTTPException(
             status_code=400,
-            detail="File khaali hai.",
+            detail="The uploaded file is empty.",
         )
 
-    if len(pdf_bytes) > MAX_UPLOAD_BYTES:
+    if len(file_bytes) > MAX_UPLOAD_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=f"PDF {MAX_UPLOAD_MB} MB limit se badi hai.",
+            detail=f"File exceeds maximum upload limit of {MAX_UPLOAD_MB} MB.",
+        )
+
+    if ext == ".pdf" and not file_bytes.startswith(b"%PDF-"):
+        raise HTTPException(
+            status_code=415,
+            detail="Please upload a valid PDF file.",
+        )
+
+    if ext == ".docx" and not file_bytes.startswith(b"PK"):
+        raise HTTPException(
+            status_code=415,
+            detail="Please upload a valid Word (.docx) document.",
+        )
+
+    if ext in {".txt", ".md", ".markdown"} and b"\x00" in file_bytes[:1024]:
+        raise HTTPException(
+            status_code=415,
+            detail="Binary content detected. Only valid plain text or markdown files are supported.",
         )
 
     try:
@@ -219,10 +669,11 @@ async def upload_document(
         )
 
         result = await run_in_threadpool(
-            index_pdf,
+            index_document,
             filename=filename,
-            pdf_bytes=pdf_bytes,
+            file_bytes=file_bytes,
             model=embedding_model,
+            user_id=user["id"],
         )
 
     except ValueError as exc:
@@ -233,16 +684,14 @@ async def upload_document(
 
     except Exception as exc:
         logger.exception(
-            "PDF indexing failed for %s",
+            "Document indexing failed for %s | user_id=%s",
             filename,
+            user["id"],
         )
 
         raise HTTPException(
             status_code=500,
-            detail=(
-                "PDF index nahi ho payi. "
-                "Backend logs check karo."
-            ),
+            detail="Failed to index document. Check server logs.",
         ) from exc
 
     document = result["document"]
@@ -260,26 +709,38 @@ async def upload_document(
     }
 
 
+@app.delete("/api/documents/clear")
+async def clear_documents(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Delete all documents and their chunks for the user."""
+    count = await run_in_threadpool(
+        clear_all_documents,
+        user["id"],
+    )
+    return {
+        "status": "cleared",
+        "deleted_count": count,
+    }
+
+
 @app.delete("/api/documents/{document_id}")
 async def remove_document(
     document_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
 
-    documents = await run_in_threadpool(list_documents)
-
-    if not any(
-        item["id"] == document_id
-        for item in documents
-    ):
-        raise HTTPException(
-            status_code=404,
-            detail="Document nahi mila.",
-        )
-
-    await run_in_threadpool(
+    deleted = await run_in_threadpool(
         delete_document,
         document_id,
+        user_id=user["id"],
     )
+
+    if not deleted:
+        raise HTTPException(
+            status_code=404,
+            detail="Document not found.",
+        )
 
     return {"status": "deleted"}
 
@@ -291,6 +752,7 @@ async def remove_document(
 @app.post("/api/conversations")
 async def new_conversation(
     request: ConversationCreateRequest,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
 
     title = " ".join(request.title.split())
@@ -298,24 +760,30 @@ async def new_conversation(
     if not title:
         raise HTTPException(
             status_code=422,
-            detail="Conversation title khaali nahi ho sakta.",
+            detail="Conversation title cannot be empty.",
         )
 
     conversation = await run_in_threadpool(
         create_conversation,
         title,
+        user_id=user["id"],
     )
 
     return {
         "status": "created",
+        "id": conversation["id"],
         "conversation": conversation,
     }
 
 
 @app.get("/api/conversations")
-async def get_conversations() -> list[dict[str, Any]]:
+async def get_conversations(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> list[dict[str, Any]]:
+
     conversations = await run_in_threadpool(
-        list_conversations
+        list_conversations,
+        user_id=user["id"],
     )
 
     return conversations
@@ -324,17 +792,19 @@ async def get_conversations() -> list[dict[str, Any]]:
 @app.get("/api/conversations/{conversation_id}")
 async def get_conversation_details(
     conversation_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
 
     conversation = await run_in_threadpool(
         get_conversation,
         conversation_id,
+        user_id=user["id"],
     )
 
     if conversation is None:
         raise HTTPException(
             status_code=404,
-            detail="Conversation nahi mila.",
+            detail="Conversation not found.",
         )
 
     return conversation
@@ -344,6 +814,7 @@ async def get_conversation_details(
 async def update_conversation(
     conversation_id: str,
     request: ConversationRenameRequest,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
 
     title = " ".join(request.title.split())
@@ -351,19 +822,20 @@ async def update_conversation(
     if not title:
         raise HTTPException(
             status_code=422,
-            detail="Conversation title khaali nahi ho sakta.",
+            detail="Conversation title cannot be empty.",
         )
 
     conversation = await run_in_threadpool(
         rename_conversation,
         conversation_id,
         title,
+        user_id=user["id"],
     )
 
     if conversation is None:
         raise HTTPException(
             status_code=404,
-            detail="Conversation nahi mila.",
+            detail="Conversation not found.",
         )
 
     return {
@@ -372,20 +844,37 @@ async def update_conversation(
     }
 
 
+@app.delete("/api/conversations/clear")
+async def clear_conversations(
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Delete all conversations and messages for the user."""
+    count = await run_in_threadpool(
+        clear_all_conversations,
+        user["id"],
+    )
+    return {
+        "status": "cleared",
+        "deleted_count": count,
+    }
+
+
 @app.delete("/api/conversations/{conversation_id}")
 async def remove_conversation(
     conversation_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
 
     deleted = await run_in_threadpool(
         delete_conversation,
         conversation_id,
+        user_id=user["id"],
     )
 
     if not deleted:
         raise HTTPException(
             status_code=404,
-            detail="Conversation nahi mila.",
+            detail="Conversation not found.",
         )
 
     return {"status": "deleted"}
@@ -396,7 +885,10 @@ async def remove_conversation(
 # ============================================================
 
 @app.post("/api/chat", response_model=ChatResponse)
-async def chat(request: ChatRequest) -> ChatResponse:
+async def chat(
+    request: ChatRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> ChatResponse:
 
     request_started = time.perf_counter()
 
@@ -405,52 +897,71 @@ async def chat(request: ChatRequest) -> ChatResponse:
     if not question:
         raise HTTPException(
             status_code=422,
-            detail="Sawal khaali nahi ho sakta.",
+            detail="Question cannot be empty.",
         )
 
+    user_id = user["id"]
+
     logger.info(
-        "Chat request started | question=%s | top_k=%s | minimum_score=%.2f",
+        "Chat request started | user_id=%s | question=%s | "
+        "top_k=%s | minimum_score=%.2f",
+        user_id,
         question[:150],
         request.top_k,
         request.minimum_score,
     )
 
     # --------------------------------------------------------
-    # Validate conversation
+    # Validate conversation ownership
     # --------------------------------------------------------
 
     if request.conversation_id:
         conversation = await run_in_threadpool(
             get_conversation,
             request.conversation_id,
+            user_id=user_id,
         )
 
         if conversation is None:
             raise HTTPException(
                 status_code=404,
-                detail="Conversation nahi mila.",
+                detail="Conversation not found.",
+            )
+
+    # Validate specific document if requested
+    if request.document_id:
+        target_doc = await run_in_threadpool(
+            get_document,
+            request.document_id,
+            user_id=user_id,
+        )
+        if target_doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Selected document not found.",
             )
 
     # --------------------------------------------------------
-    # Check indexed documents
+    # Load only this user's documents
     # --------------------------------------------------------
 
     documents_started = time.perf_counter()
 
-    documents = await run_in_threadpool(list_documents)
+    documents = await run_in_threadpool(
+        list_documents,
+        user_id=user_id,
+    )
 
     logger.info(
-        "Document lookup completed in %.3f seconds",
+        "Document lookup completed in %.3f seconds | user_id=%s",
         time.perf_counter() - documents_started,
+        user_id,
     )
 
     if not documents:
         raise HTTPException(
             status_code=409,
-            detail=(
-                "Pehle sidebar se kam se kam "
-                "ek PDF upload aur index karo."
-            ),
+            detail="Please upload and index at least one document first.",
         )
 
     mismatched_models = {
@@ -463,8 +974,8 @@ async def chat(request: ChatRequest) -> ChatResponse:
         raise HTTPException(
             status_code=409,
             detail=(
-                "Embedding model badla hai. "
-                "Documents delete karke dobara index karo."
+                "The embedding model has changed. "
+                "Please delete existing documents and re-index."
             ),
         )
 
@@ -478,6 +989,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
             request.conversation_id,
             "user",
             question,
+            user_id=user_id,
         )
 
     try:
@@ -500,7 +1012,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
         )
 
         # ----------------------------------------------------
-        # Retrieve relevant chunks
+        # Retrieve user-specific chunks
         # ----------------------------------------------------
 
         retrieval_started = time.perf_counter()
@@ -510,6 +1022,8 @@ async def chat(request: ChatRequest) -> ChatResponse:
             question,
             model=embedding_model,
             top_k=request.top_k,
+            user_id=user_id,
+            document_id=request.document_id,
         )
 
         retrieval_time = time.perf_counter() - retrieval_started
@@ -579,35 +1093,14 @@ async def chat(request: ChatRequest) -> ChatResponse:
             )
 
         # ----------------------------------------------------
-        # No relevant source
+        # Generate answer
         # ----------------------------------------------------
 
         if not sources:
-            response = ChatResponse(
-                answer=NO_ANSWER,
-                sources=[],
-                model=OLLAMA_MODEL_NAME,
-            )
-
-            if request.conversation_id:
-                await run_in_threadpool(
-                    add_message,
-                    request.conversation_id,
-                    "assistant",
-                    response.answer,
-                    [],
-                )
-
             logger.info(
-                "Chat completed without sources in %.3f seconds",
-                time.perf_counter() - request_started,
+                "No relevant PDF sources found. "
+                "Generating answer using general knowledge."
             )
-
-            return response
-
-        # ----------------------------------------------------
-        # Generate answer
-        # ----------------------------------------------------
 
         generation_started = time.perf_counter()
 
@@ -653,6 +1146,7 @@ async def chat(request: ChatRequest) -> ChatResponse:
                 "assistant",
                 answer,
                 sources,
+                user_id=user_id,
             )
 
         logger.info(
@@ -684,9 +1178,186 @@ async def chat(request: ChatRequest) -> ChatResponse:
 
         raise HTTPException(
             status_code=500,
-            detail=(
-                "Jawab generate nahi ho paya: "
-                f"{type(exc).__name__}. "
-                "Backend logs check karo."
-            ),
+            detail=f"Failed to generate answer: {type(exc).__name__}. Check server logs.",
         ) from exc
+
+
+@app.post("/api/chat/stream")
+async def chat_stream(
+    request: ChatRequest,
+    user: dict[str, Any] = Depends(get_current_user),
+):
+    question = request.question.strip()
+
+    if not question:
+        raise HTTPException(
+            status_code=422,
+            detail="Question cannot be empty.",
+        )
+
+    user_id = user["id"]
+
+    logger.info(
+        "Chat stream request started | user_id=%s | question=%s | "
+        "top_k=%s | minimum_score=%.2f",
+        user_id,
+        question[:150],
+        request.top_k,
+        request.minimum_score,
+    )
+
+    # 1. Validate conversation ownership
+    if request.conversation_id:
+        conversation = await run_in_threadpool(
+            get_conversation,
+            request.conversation_id,
+            user_id=user_id,
+        )
+
+        if conversation is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Conversation not found.",
+            )
+
+    # Validate specific document if requested
+    if request.document_id:
+        target_doc = await run_in_threadpool(
+            get_document,
+            request.document_id,
+            user_id=user_id,
+        )
+        if target_doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Selected document not found.",
+            )
+
+    # 2. Check user documents
+    documents = await run_in_threadpool(
+        list_documents,
+        user_id=user_id,
+    )
+
+    if not documents:
+        raise HTTPException(
+            status_code=409,
+            detail="Please upload and index at least one document first.",
+        )
+
+    mismatched_models = {
+        item["embedding_model"]
+        for item in documents
+        if item["embedding_model"] != EMBEDDING_MODEL_NAME
+    }
+
+    if mismatched_models:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "The embedding model has changed. "
+                "Please delete existing documents and re-index."
+            ),
+        )
+
+    # 3. Save user message immediately
+    if request.conversation_id:
+        await run_in_threadpool(
+            add_message,
+            request.conversation_id,
+            "user",
+            question,
+            user_id=user_id,
+        )
+
+    # 4. Load embedding model and retrieve sources
+    embedding_model = await run_in_threadpool(
+        load_embedding_model,
+        EMBEDDING_MODEL_NAME,
+    )
+
+    candidates = await run_in_threadpool(
+        retrieve,
+        question,
+        model=embedding_model,
+        top_k=request.top_k,
+        user_id=user_id,
+        document_id=request.document_id,
+    )
+
+    sources = [
+        item
+        for item in candidates
+        if item["score"] >= request.minimum_score
+    ]
+
+    phase_match = re.search(
+        r"\bphase\s*[-:]?\s*(\d+)\b",
+        question,
+        re.IGNORECASE,
+    )
+    if phase_match:
+        requested_phase = int(phase_match.group(1))
+        phase_pattern = re.compile(
+            rf"\bphase\s*[-:]?\s*{requested_phase}\b",
+            re.IGNORECASE,
+        )
+        sources = [
+            item
+            for item in sources
+            if phase_pattern.search(item["text"])
+        ]
+
+    clean_sources = [
+        {
+            "filename": str(s.get("filename", "")),
+            "page_number": int(s.get("page_number", 1)),
+            "text": str(s.get("text", "")),
+            "score": float(s.get("score", 0.0)),
+        }
+        for s in sources
+    ]
+
+    def event_generator():
+        # First event: emit sources metadata
+        yield f"data: {json.dumps({'type': 'sources', 'sources': clean_sources, 'model': OLLAMA_MODEL_NAME})}\n\n"
+
+        accumulated: list[str] = []
+        try:
+            for token in generate_answer_stream(
+                question=question,
+                sources=clean_sources,
+                base_url=OLLAMA_BASE_URL,
+                model_name=OLLAMA_MODEL_NAME,
+            ):
+                accumulated.append(token)
+                yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+
+            full_answer = "".join(accumulated).strip()
+
+            # Save assistant message in DB
+            if request.conversation_id and full_answer:
+                add_message(
+                    request.conversation_id,
+                    "assistant",
+                    full_answer,
+                    clean_sources,
+                    user_id=user_id,
+                )
+
+            yield f"data: {json.dumps({'type': 'done', 'full_text': full_answer})}\n\n"
+
+        except Exception as exc:
+            logger.exception("Error during answer streaming generation")
+            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+

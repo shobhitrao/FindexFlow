@@ -1,0 +1,11 @@
+{
+  "phase_id_convention": "sequential",
+  "git": {
+    "commit_format": "conventional"
+  },
+  "workflow": {
+    "auto_verify": false,
+    "review_level": "standard"
+  }
+}
+

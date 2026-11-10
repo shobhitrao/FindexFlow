@@ -1,0 +1,119 @@
+from __future__ import annotations
+
+import io
+from pathlib import Path
+from typing import Sequence
+
+import docx
+
+from .pdf_loader import extract_pdf_pages
+
+
+def _paginate_blocks(blocks: Sequence[str], target_page_chars: int = 2500) -> list[dict]:
+    """Group paragraphs or text blocks into logical pages for citation indexing."""
+    pages: list[dict] = []
+    current_page_number = 1
+    current_page_text: list[str] = []
+    current_char_count = 0
+
+    for block in blocks:
+        block = block.strip()
+        if not block:
+            continue
+        if current_char_count + len(block) > target_page_chars and current_page_text:
+            pages.append({
+                "page_number": current_page_number,
+                "text": "\n\n".join(current_page_text),
+            })
+            current_page_number += 1
+            current_page_text = [block]
+            current_char_count = len(block)
+        else:
+            current_page_text.append(block)
+            current_char_count += len(block)
+
+    if current_page_text:
+        pages.append({
+            "page_number": current_page_number,
+            "text": "\n\n".join(current_page_text),
+        })
+
+    return pages
+
+
+def extract_docx_pages(file_bytes: bytes) -> list[dict]:
+    """Extract text from Word (.docx) files including paragraphs and tables."""
+    if not file_bytes:
+        raise ValueError("The Word document is empty.")
+
+    try:
+        doc = docx.Document(io.BytesIO(file_bytes))
+        blocks: list[str] = []
+
+        for p in doc.paragraphs:
+            text = p.text.strip()
+            if text:
+                blocks.append(text)
+
+        for table in doc.tables:
+            for row in table.rows:
+                row_cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+                if row_cells:
+                    # Deduplicate adjacent cells if merged
+                    deduped: list[str] = []
+                    for c in row_cells:
+                        if not deduped or deduped[-1] != c:
+                            deduped.append(c)
+                    blocks.append(" | ".join(deduped))
+
+        if not blocks:
+            raise ValueError("Could not extract any readable text from the Word document.")
+
+        return _paginate_blocks(blocks)
+
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Failed to read Word file. The document may be corrupted or encrypted.") from exc
+
+
+def extract_text_pages(file_bytes: bytes) -> list[dict]:
+    """Extract text from plain text or Markdown (.txt, .md) files."""
+    if not file_bytes:
+        raise ValueError("The uploaded file is empty.")
+
+    try:
+        text = file_bytes.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            text = file_bytes.decode("latin-1")
+        except Exception:
+            text = file_bytes.decode("utf-8", errors="replace")
+
+    text = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        raise ValueError("No readable text found in the file.")
+
+    paragraphs = [p.strip() for p in text.split("\n\n") if p.strip()]
+    if not paragraphs:
+        paragraphs = [p.strip() for p in text.split("\n") if p.strip()]
+
+    return _paginate_blocks(paragraphs)
+
+
+def extract_document_pages(filename: str, file_bytes: bytes) -> list[dict]:
+    """Extract page-indexed text blocks from supported document formats."""
+    ext = Path(filename).suffix.lower()
+
+    if ext == ".pdf":
+        return extract_pdf_pages(file_bytes)
+    elif ext == ".docx":
+        return extract_docx_pages(file_bytes)
+    elif ext in {".txt", ".md", ".markdown"}:
+        return extract_text_pages(file_bytes)
+    else:
+        raise ValueError(
+            f"Unsupported file format '{ext}'. Only PDF (.pdf), Word (.docx), "
+            "and Text (.txt, .md) files are supported."
+        )
+

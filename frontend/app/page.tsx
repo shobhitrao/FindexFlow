@@ -1,9 +1,22 @@
-﻿"use client";
+"use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { ChangeEvent, DragEvent, FormEvent, KeyboardEvent } from "react";
+import type {
+  ChangeEvent,
+  FormEvent,
+  KeyboardEvent,
+} from "react";
 
-const API = (process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000").replace(/\/$/, "");
+const API = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
+type User = {
+  id: string;
+  email: string;
+  display_name: string;
+  created_at?: string;
+};
 
 type Doc = {
   id: string;
@@ -13,38 +26,697 @@ type Doc = {
   uploaded_at: string;
   byte_size: number;
 };
-type Source = { filename: string; page_number: number; text: string; score: number };
-type Message = { role: "user" | "assistant"; content: string; sources?: Source[] };
 
-const prompts = [
-  "Give me a quick overview of my documents",
-  "What are the key dates and deadlines?",
-  "Summarize the most important recommendations",
-];
+type Source = {
+  filename: string;
+  page_number: number;
+  text: string;
+  score: number;
+};
+
+type Message = {
+  role: "user" | "assistant";
+  content: string;
+  sources?: Source[];
+};
+
+type GroupedPage = {
+  page_number: number;
+  count: number;
+  indices: number[];
+  maxScore: number;
+  filename: string;
+};
+
+function getGroupedSources(sources: Source[]): GroupedPage[] {
+  const map = new Map<number, GroupedPage>();
+  sources.forEach((src, idx) => {
+    const existing = map.get(src.page_number);
+    if (existing) {
+      existing.count += 1;
+      existing.indices.push(idx);
+      if (src.score > existing.maxScore) {
+        existing.maxScore = src.score;
+      }
+    } else {
+      map.set(src.page_number, {
+        page_number: src.page_number,
+        count: 1,
+        indices: [idx],
+        maxScore: src.score,
+        filename: src.filename,
+      });
+    }
+  });
+
+  return Array.from(map.values()).sort((a, b) => a.page_number - b.page_number);
+}
+
+type Conversation = {
+  id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+};
+
+function formatBytes(bytes: number): string {
+  if (bytes === 0) return "0 B";
+  const k = 1024;
+  const sizes = ["B", "KB", "MB", "GB"];
+  const i = Math.floor(Math.log(bytes) / Math.log(k));
+  return parseFloat((bytes / Math.pow(k, i)).toFixed(1)) + " " + sizes[i];
+}
+
+function getRelativeTime(dateString: string): string {
+  try {
+    const date = new Date(dateString);
+    const now = new Date();
+    const diffMs = now.getTime() - date.getTime();
+    const diffMins = Math.floor(diffMs / (1000 * 60));
+    if (diffMins < 1) return "Just now";
+    if (diffMins < 60) return `${diffMins} min ago`;
+    const diffHours = Math.floor(diffMins / 60);
+    if (diffHours < 24) return `${diffHours} hour${diffHours === 1 ? "" : "s"} ago`;
+    const diffDays = Math.floor(diffHours / 24);
+    if (diffDays < 7) return `${diffDays} day${diffDays === 1 ? "" : "s"} ago`;
+    return date.toLocaleDateString();
+  } catch {
+    return "Recent";
+  }
+}
+
+function getFileBadge(filename: string): { label: string; className: string } {
+  const ext = filename.split(".").pop()?.toLowerCase();
+  if (ext === "pdf") return { label: "PDF", className: "badge-pdf" };
+  if (ext === "docx" || ext === "doc") return { label: "DOC", className: "badge-doc" };
+  if (ext === "txt") return { label: "TXT", className: "badge-txt" };
+  if (ext === "md" || ext === "markdown") return { label: "MD", className: "badge-md" };
+  return { label: "DOC", className: "badge-doc" };
+}
+
+function getDocSampleQA(filename: string, pageCount: number) {
+  const lower = filename.toLowerCase();
+  if (lower.includes("resume") || lower.includes("cv") || lower.includes("profile")) {
+    return {
+      question: "Summarize candidate's key skills & experience",
+      answer: "Full Stack Engineer with proven expertise in building high-performance web applications, scalable backend APIs, database management, and cloud architecture...",
+      page: 1,
+      sources: ["Page 1"],
+    };
+  }
+  if (lower.includes("dbms") || lower.includes("database") || lower.includes("sql")) {
+    return {
+      question: "Explain normalization in simple terms",
+      answer: "Normalization is a process of organizing data in a database to reduce redundancy and eliminate anomalies...",
+      page: Math.min(pageCount || 45, 45),
+      sources: [`Page ${Math.min(pageCount || 45, 45)}`, `Page ${Math.min(pageCount || 46, 46)}`],
+    };
+  }
+  if (lower.includes("note") || lower.includes("study") || lower.includes("question") || lower.includes("exam")) {
+    return {
+      question: "Give me a quick overview of key exam topics",
+      answer: "Key topics covered include core definitions, fundamental principles, architectural diagrams, and comprehensive review summaries...",
+      page: 1,
+      sources: ["Page 1", `Page ${Math.min(pageCount || 2, 2)}`],
+    };
+  }
+  return {
+    question: `What are the key points in ${filename.length > 25 ? filename.slice(0, 22) + "…" : filename}?`,
+    answer: "This document contains structured knowledge passages indexed for instant semantic retrieval, grounded answers, and verified page citations...",
+    page: 1,
+    sources: ["Page 1"],
+  };
+}
+
+function renderInlineFormatting(text: string) {
+  const regex = /(\[\d+\]|\[Page \d+\]|\*\*.*?\*\*|`.*?`)/gi;
+  const parts = text.split(regex);
+
+  return parts.map((part, i) => {
+    if (!part) return null;
+    if (/^\[\d+\]$/.test(part) || /^\[Page \d+\]$/i.test(part)) {
+      const cleanNum = part.replace(/[^\d]/g, "");
+      return (
+        <span key={i} className="citation-pill" title={`Source citation: Page ${cleanNum}`}>
+          <span className="citation-dot">⊙</span> Page {cleanNum}
+        </span>
+      );
+    }
+    if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
+      return <strong key={i} className="highlight-term">{part.slice(2, -2)}</strong>;
+    }
+    if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
+      return (
+        <code key={i} className="inline-code">
+          {part.slice(1, -1)}
+        </code>
+      );
+    }
+    return part;
+  });
+}
+
+function FormattedMessage({ content }: { content: string }) {
+  if (!content) return null;
+  const lines = content.split("\n");
+
+  return (
+    <div className="formatted-message">
+      {lines.map((line, idx) => {
+        const trimmed = line.trim();
+        if (!trimmed) {
+          return <div key={idx} style={{ height: 8 }} />;
+        }
+
+        if (
+          trimmed.startsWith("**Document-Based Answer**") ||
+          trimmed.startsWith("**PDF-Based Answer**") ||
+          trimmed.startsWith("### Document-Based Answer") ||
+          trimmed.startsWith("## Document-Based Answer")
+        ) {
+          return (
+            <div key={idx} className="answer-section-badge doc-badge">
+              <span className="badge-pulse-dot doc-dot" />
+              <span className="badge-icon">📘</span>
+              <span className="badge-title">Document-Based Answer</span>
+              <span className="badge-sub-label">Grounded in uploaded document</span>
+            </div>
+          );
+        }
+
+        if (
+          trimmed.startsWith("**General Knowledge**") ||
+          trimmed.startsWith("### General Knowledge") ||
+          trimmed.startsWith("## General Knowledge")
+        ) {
+          return (
+            <div key={idx} className="answer-section-badge gk-badge">
+              <span className="badge-pulse-dot gk-dot" />
+              <span className="badge-icon">🌐</span>
+              <span className="badge-title">General Knowledge</span>
+              <span className="badge-sub-label">Supplemental context</span>
+            </div>
+          );
+        }
+
+        if (/^[-*•]\s+/.test(trimmed)) {
+          const bulletText = trimmed.replace(/^[-*•]\s+/, "");
+          return (
+            <div key={idx} className="formatted-bullet">
+              <span className="bullet-marker">
+                <span className="bullet-glow-dot" />
+              </span>
+              <div className="bullet-content">{renderInlineFormatting(bulletText)}</div>
+            </div>
+          );
+        }
+
+        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+        if (numMatch) {
+          return (
+            <div key={idx} className="formatted-numbered">
+              <span className="num-badge">{numMatch[1]}</span>
+              <div className="bullet-content">{renderInlineFormatting(numMatch[2])}</div>
+            </div>
+          );
+        }
+
+        return (
+          <p key={idx} className="formatted-paragraph">
+            {renderInlineFormatting(line)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
 
 export default function HomePage() {
+  const [user, setUser] = useState<User | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [authError, setAuthError] = useState("");
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
+
   const [docs, setDocs] = useState<Doc[]>([]);
+  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
+  const selectedDoc = docs.find((d) => d.id === selectedDocId);
+  const activePreviewDoc = selectedDoc || (docs.length > 0 ? docs[0] : null);
+  const backgroundDoc = selectedDoc
+    ? docs.find((d) => d.id !== selectedDoc.id) || null
+    : docs.length > 1
+    ? docs[1]
+    : null;
+
+  const bgBadge = backgroundDoc
+    ? getFileBadge(backgroundDoc.filename)
+    : { label: "PDF", className: "badge-pdf" };
+
+  const sampleQA = activePreviewDoc
+    ? getDocSampleQA(activePreviewDoc.filename, activePreviewDoc.page_count)
+    : {
+        question: "Explain normalization in simple terms",
+        answer: "Normalization is a process of organizing data in a database to reduce redundancy...",
+        page: 45,
+        sources: ["Page 45", "Page 46", "Page 52"],
+      };
+
   const [messages, setMessages] = useState<Message[]>([]);
   const [question, setQuestion] = useState("");
   const [online, setOnline] = useState(false);
   const [ollama, setOllama] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [dragging, setDragging] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [expandedSources, setExpandedSources] = useState<Record<number, boolean>>({});
+  const [selectedSourceCard, setSelectedSourceCard] = useState<Record<number, number | null>>({});
+  const [copiedPassageId, setCopiedPassageId] = useState<string | null>(null);
+  const [messageReactions, setMessageReactions] = useState<Record<number, "like" | "dislike" | null>>({});
+
+  const [activeTab, setActiveTab] = useState<"home" | "documents" | "conversations" | "library" | "settings">("home");
+  const [viewMode, setViewMode] = useState<"dashboard" | "chat">("dashboard");
+  const [howItWorksOpen, setHowItWorksOpen] = useState(false);
+  const [insightsOpen, setInsightsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsTab, setSettingsTab] = useState<"security" | "profile" | "appearance" | "rag" | "data">("security");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  // Password change state
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPasswords, setShowPasswords] = useState(false);
+  const [passwordLoading, setPasswordLoading] = useState(false);
+  const [passwordSuccess, setPasswordSuccess] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+
+  // Profile update state
+  const [profileName, setProfileName] = useState("");
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileSuccess, setProfileSuccess] = useState("");
+  const [profileError, setProfileError] = useState("");
+
+  // RAG knobs state
+  const [topK, setTopK] = useState(4);
+  const [minScore, setMinScore] = useState(0.35);
+
+  // All Documents Modal state
+  const [allDocsOpen, setAllDocsOpen] = useState(false);
+  const [docSearchQuery, setDocSearchQuery] = useState("");
+  const [docFormatFilter, setDocFormatFilter] = useState<"all" | "pdf" | "doc" | "txt" | "md">("all");
+  const [docSortBy, setDocSortBy] = useState<"date" | "name" | "size">("date");
+
+  // Conversation Rename state
+  const [editingConvId, setEditingConvId] = useState<string | null>(null);
+  const [editingConvTitle, setEditingConvTitle] = useState("");
+
+  // Abort Controller for Streaming
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  function openUserProfile() {
+    if (user?.display_name) {
+      setProfileName(user.display_name);
+    }
+    setProfileSuccess("");
+    setProfileError("");
+    setSettingsTab("profile");
+    setSettingsOpen(true);
+  }
+
   const inputRef = useRef<HTMLInputElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  const [conversations, setConversations] = useState<Conversation[]>([]);
+  const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
+
+  // Voice Dictation state (Speech-to-Text)
+  const [isListening, setIsListening] = useState(false);
+  const recognitionRef = useRef<any>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Auto-resize textarea as text grows (no scrollbar under 180px)
+  useEffect(() => {
+    if (textareaRef.current) {
+      textareaRef.current.style.height = "auto";
+      const scrollH = textareaRef.current.scrollHeight;
+      if (scrollH > 180) {
+        textareaRef.current.style.height = "180px";
+        textareaRef.current.style.overflowY = "auto";
+      } else {
+        textareaRef.current.style.height = `${scrollH}px`;
+        textareaRef.current.style.overflowY = "hidden";
+      }
+    }
+  }, [question]);
+
+  function toggleVoiceInput() {
+    if (typeof window === "undefined") return;
+    const SpeechRecognition =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+
+    if (!SpeechRecognition) {
+      setNotice("Voice dictation is not supported in this browser.");
+      setTimeout(() => setNotice(""), 3000);
+      return;
+    }
+
+    if (isListening) {
+      try {
+        recognitionRef.current?.stop();
+      } catch {}
+      setIsListening(false);
+      return;
+    }
+
+    try {
+      const recognition = new SpeechRecognition();
+      recognition.continuous = false;
+      recognition.interimResults = true;
+      recognition.lang = "en-US";
+
+      recognition.onstart = () => {
+        setIsListening(true);
+        setNotice("Listening... Speak your question.");
+      };
+
+      recognition.onresult = (event: any) => {
+        let transcript = "";
+        for (let i = event.resultIndex; i < event.results.length; ++i) {
+          transcript += event.results[i][0].transcript;
+        }
+        if (transcript) {
+          setQuestion((prev) => (prev ? prev + " " + transcript.trim() : transcript.trim()));
+        }
+      };
+
+      recognition.onerror = () => {
+        setIsListening(false);
+      };
+
+      recognition.onend = () => {
+        setIsListening(false);
+      };
+
+      recognitionRef.current = recognition;
+      recognition.start();
+    } catch (err) {
+      console.error("Speech recognition error:", err);
+      setIsListening(false);
+    }
+  }
+
+  // LOAD SAVED RAG SETTINGS
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedTopK = localStorage.getItem("findexflow_top_k");
+      if (savedTopK) setTopK(parseInt(savedTopK, 10) || 4);
+      const savedMinScore = localStorage.getItem("findexflow_min_score");
+      if (savedMinScore) setMinScore(parseFloat(savedMinScore) || 0.35);
+    }
+  }, []);
+
+  function handleTopKChange(val: number) {
+    setTopK(val);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("findexflow_top_k", val.toString());
+    }
+  }
+
+  function handleMinScoreChange(val: number) {
+    setMinScore(val);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("findexflow_min_score", val.toString());
+    }
+  }
+
+  // LOAD THEME PREFERENCE (LIGHT / DARK)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedTheme = localStorage.getItem("findexflow_theme");
+      if (savedTheme === "dark" || savedTheme === "light") {
+        setTheme(savedTheme);
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        setTheme("dark");
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    }
+  }, []);
+
+  function toggleTheme(targetTheme?: "light" | "dark") {
+    const nextTheme = targetTheme || (theme === "light" ? "dark" : "light");
+    setTheme(nextTheme);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("findexflow_theme", nextTheme);
+      document.documentElement.setAttribute("data-theme", nextTheme);
+    }
+  }
+
+  // KEYBOARD SHORTCUT (CTRL + K)
+  useEffect(() => {
+    function handleKeyDown(e: globalThis.KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    }
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, []);
+
+  const redirectToLogin = useCallback(() => {
+    window.location.replace("/login");
+  }, []);
+
+  // LOAD CONVERSATIONS
+  async function loadConversations() {
+    try {
+      const response = await fetch(API + "/api/conversations", {
+        credentials: "include",
+        cache: "no-store",
+      });
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      if (!response.ok) return;
+
+      const data = await response.json();
+      setConversations(Array.isArray(data) ? data : data.conversations || []);
+    } catch (err) {
+      console.error("Conversation load error:", err);
+    }
+  }
+
+  // CREATE CONVERSATION
+  async function createConversation(clearMessages = false): Promise<string | null> {
+    try {
+      const response = await fetch(API + "/api/conversations", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ title: "New conversation" }),
+      });
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return null;
+      }
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Failed to create new conversation.");
+
+      const newId = (data.id || data.conversation?.id) as string;
+      if (!newId) throw new Error("Conversation ID not received.");
+
+      setActiveConversationId(newId);
+      if (clearMessages) {
+        setMessages([]);
+      }
+      await loadConversations();
+      return newId;
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "New chat failed.");
+      return null;
+    }
+  }
+
+  async function startNewChat() {
+    setError("");
+    setNotice("");
+    setQuestion("");
+    setMessages([]);
+    setActiveConversationId(null);
+    setViewMode("chat");
+    setActiveTab("conversations");
+    await createConversation(true);
+  }
+
+  async function openConversation(id: string) {
+    setError("");
+    setViewMode("chat");
+    setActiveTab("conversations");
+
+    try {
+      const response = await fetch(
+        API + "/api/conversations/" + encodeURIComponent(id),
+        { credentials: "include", cache: "no-store" }
+      );
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.detail || "Conversation load failed.");
+
+      setActiveConversationId(id);
+      setMessages(
+        (data.messages || []).map((message: Message) => ({
+          role: message.role,
+          content: message.content,
+          sources: message.sources || [],
+        }))
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Conversation load failed.");
+    }
+  }
+
+  async function removeConversation(id: string) {
+    const confirmed = window.confirm("Are you sure you want to delete this conversation?");
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(
+        API + "/api/conversations/" + encodeURIComponent(id),
+        { method: "DELETE", credentials: "include" }
+      );
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      if (activeConversationId === id) {
+        setActiveConversationId(null);
+        setMessages([]);
+      }
+
+      await loadConversations();
+      setNotice("Conversation deleted.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Delete failed.");
+    }
+  }
+
+  // RENAME CONVERSATION
+  async function handleRenameConversation(id: string, newTitle: string) {
+    const trimmed = newTitle.trim();
+    if (!trimmed) {
+      setEditingConvId(null);
+      return;
+    }
+
+    try {
+      const response = await fetch(
+        API + "/api/conversations/" + encodeURIComponent(id),
+        {
+          method: "PATCH",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ title: trimmed }),
+        }
+      );
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      if (response.ok) {
+        setConversations((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, title: trimmed } : c))
+        );
+        setNotice("Conversation renamed.");
+      }
+    } catch (err) {
+      console.error("Rename failed", err);
+    } finally {
+      setEditingConvId(null);
+    }
+  }
+
+  // EXPORT CHAT AS MARKDOWN (.md)
+  function exportChatAsMarkdown() {
+    if (!messages.length) return;
+    const activeConv = conversations.find((c) => c.id === activeConversationId);
+    const title = activeConv?.title || "Conversation";
+    const dateStr = new Date().toLocaleString();
+
+    let md = `# FindexFlow Chat: ${title}\n\n`;
+    md += `*Exported on: ${dateStr}*\n\n---\n\n`;
+
+    messages.forEach((m) => {
+      if (m.role === "user") {
+        md += `### 👤 User:\n\n${m.content}\n\n`;
+      } else {
+        md += `### ✦ FindexFlow:\n\n${m.content}\n\n`;
+        if (m.sources && m.sources.length > 0) {
+          md += `**Sources & Citations:**\n`;
+          m.sources.forEach((s) => {
+            md += `- **${s.filename}** (Page ${s.page_number}): "${s.text.replace(/\n+/g, " ").trim()}"\n`;
+          });
+          md += `\n`;
+        }
+      }
+      md += `---\n\n`;
+    });
+
+    const blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `findexflow-${title.toLowerCase().replace(/[^a-z0-9]+/g, "-")}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    setNotice("Chat exported as Markdown file.");
+  }
+
+  // STOP GENERATING STREAM
+  function handleStopGeneration() {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+      abortControllerRef.current = null;
+    }
+  }
+
+  // REFRESH DOCS & HEALTH
   const refresh = useCallback(async () => {
     try {
       const [docRes, healthRes] = await Promise.all([
-        fetch(API + "/api/documents"),
-        fetch(API + "/api/health"),
+        fetch(API + "/api/documents", { credentials: "include", cache: "no-store" }),
+        fetch(API + "/api/health", { cache: "no-store" }),
       ]);
-      if (!docRes.ok) throw new Error();
-      setDocs((await docRes.json()) as Doc[]);
+
+      if (docRes.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      if (docRes.ok) {
+        const documents = (await docRes.json()) as Doc[];
+        setDocs(documents);
+      }
+
       const health = healthRes.ok ? await healthRes.json() : null;
       setOnline(true);
       setOllama(Boolean(health?.ollama_available && health?.configured_model_available));
@@ -52,85 +724,504 @@ export default function HomePage() {
     } catch {
       setOnline(false);
       setOllama(false);
-      setError("Backend se connection nahi ho raha. FastAPI server start karo.");
+      setError("Cannot connect to backend server. Please verify the FastAPI service is running.");
     }
-  }, []);
+  }, [redirectToLogin]);
 
-  useEffect(() => { void refresh(); }, [refresh]);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: "smooth" }); }, [messages, loading]);
+  // VERIFY SESSION
+  useEffect(() => {
+    let active = true;
 
+    async function verifySession() {
+      try {
+        const response = await fetch(API + "/api/auth/me", {
+          method: "GET",
+          credentials: "include",
+          cache: "no-store",
+        });
+
+        if (!active) return;
+        if (response.status === 401) {
+          redirectToLogin();
+          return;
+        }
+
+        const data = await response.json();
+        if (!data.authenticated || !data.user) {
+          redirectToLogin();
+          return;
+        }
+
+        setUser(data.user as User);
+        setAuthChecking(false);
+        await Promise.all([refresh(), loadConversations()]);
+      } catch {
+        if (!active) return;
+        setAuthError("Unable to connect to backend server. Please check your connection and reload the page.");
+        setAuthChecking(false);
+      }
+    }
+
+    void verifySession();
+    return () => { active = false; };
+  }, [redirectToLogin, refresh]);
+
+  // LOGOUT
+  async function logout() {
+    try {
+      await fetch(API + "/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+      setUser(null);
+      window.location.replace("/login");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Failed to sign out.");
+    }
+  }
+
+  // SCROLL
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages, loading]);
+
+  // UPLOAD
   async function uploadFiles(fileList: FileList | File[]) {
-    const files = Array.from(fileList).filter((f) => f.name.toLowerCase().endsWith(".pdf"));
-    if (!files.length) { setError("Sirf PDF files upload kar sakte ho."); return; }
+    const allowedExt = /\.(pdf|docx|txt|md|markdown)$/i;
+    const files = Array.from(fileList).filter((file) => allowedExt.test(file.name));
+
+    if (!files.length) {
+      setError("Only PDF, Word (.docx), and Text (.txt, .md) files are supported for upload.");
+      return;
+    }
+
     setUploading(true);
     setError("");
     setNotice("");
+
     let added = 0;
     let skipped = 0;
+
     for (const file of files) {
       const form = new FormData();
       form.append("file", file);
+
       try {
-        const response = await fetch(API + "/api/documents/upload", { method: "POST", body: form });
+        const response = await fetch(API + "/api/documents/upload", {
+          method: "POST",
+          credentials: "include",
+          body: form,
+        });
+
+        if (response.status === 401) {
+          redirectToLogin();
+          return;
+        }
+
         const data = await response.json();
-        if (!response.ok) throw new Error(data.detail || "Upload fail hua.");
-        if (data.status === "duplicate") skipped += 1;
-        else added += 1;
+        if (!response.ok) throw new Error(data.detail || "Upload failed.");
+
+        if (data.status === "duplicate") {
+          skipped += 1;
+        } else {
+          added += 1;
+        }
       } catch (e) {
-        setError(file.name + ": " + (e instanceof Error ? e.message : "Upload fail hua."));
+        setError(file.name + ": " + (e instanceof Error ? e.message : "Upload failed."));
       }
     }
+
     await refresh();
     if (added || skipped) {
-      setNotice(added + " PDF indexed" + (added === 1 ? "" : "s") +
-        (skipped ? " Â· " + skipped + " already indexed" : ""));
+      setNotice(
+        added +
+        " document" +
+        (added === 1 ? "" : "s") +
+        " indexed" +
+        (skipped ? " · " + skipped + " already indexed" : "")
+      );
     }
     setUploading(false);
-    setMenuOpen(false);
   }
 
   function onFileChange(event: ChangeEvent<HTMLInputElement>) {
-    if (event.target.files?.length) void uploadFiles(event.target.files);
+    if (event.target.files?.length) {
+      void uploadFiles(event.target.files);
+    }
     event.target.value = "";
   }
 
+  // DELETE DOC
   async function removeDoc(doc: Doc) {
+    const confirmed = window.confirm(`Are you sure you want to remove "${doc.filename}" from the library?`);
+    if (!confirmed) return;
+
     setError("");
     try {
-      const response = await fetch(API + "/api/documents/" + encodeURIComponent(doc.id), { method: "DELETE" });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Delete fail hua.");
+      const response = await fetch(
+        API + "/api/documents/" + encodeURIComponent(doc.id),
+        { method: "DELETE", credentials: "include" }
+      );
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
       setDocs((current) => current.filter((item) => item.id !== doc.id));
-      setNotice(doc.filename + " library se hata diya.");
+      if (selectedDocId === doc.id) setSelectedDocId(null);
+      setNotice(`"${doc.filename}" removed from library.`);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Delete fail hua.");
+      setError(e instanceof Error ? e.message : "Failed to delete document.");
     }
   }
 
-  async function sendQuestion() {
-    const text = question.trim();
+  // COPY CLIPBOARD
+  async function copyToClipboard(text: string, index: number) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedIndex(index);
+      setTimeout(() => {
+        setCopiedIndex((prev) => (prev === index ? null : prev));
+      }, 2000);
+    } catch {
+      setError("Failed to copy to clipboard.");
+    }
+  }
+
+  function toggleSources(msgIdx: number) {
+    setExpandedSources((prev) => ({
+      ...prev,
+      [msgIdx]: !prev[msgIdx],
+    }));
+  }
+
+  function handleSelectSource(msgIdx: number, sIdx: number) {
+    setExpandedSources((prev) => ({ ...prev, [msgIdx]: true }));
+    setSelectedSourceCard((prev) => ({
+      ...prev,
+      [msgIdx]: prev[msgIdx] === sIdx ? null : sIdx,
+    }));
+  }
+
+  async function copyPassage(text: string, passageKey: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedPassageId(passageKey);
+      setTimeout(() => {
+        setCopiedPassageId((prev) => (prev === passageKey ? null : prev));
+      }, 2000);
+    } catch {
+      setError("Failed to copy passage.");
+    }
+  }
+
+  function handleReaction(msgIdx: number, type: "like" | "dislike") {
+    setMessageReactions((prev) => {
+      const current = prev[msgIdx];
+      const next = current === type ? null : type;
+      if (next === "like") {
+        setNotice("Feedback saved: Helpful response 👍");
+        setTimeout(() => setNotice(""), 2200);
+      } else if (next === "dislike") {
+        setNotice("Feedback saved: Thanks for letting us know");
+        setTimeout(() => setNotice(""), 2200);
+      }
+      return { ...prev, [msgIdx]: next };
+    });
+  }
+
+  async function regenerateLastResponse() {
+    if (loading || !messages.length) return;
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
+    if (!lastUserMsg) return;
+
+    setMessages((prev) => {
+      if (prev.length > 0 && prev[prev.length - 1].role === "assistant") {
+        return prev.slice(0, prev.length - 1);
+      }
+      return prev;
+    });
+
+    await sendQuestion(lastUserMsg.content);
+  }
+
+  // PASSWORD CHANGE HANDLER
+  async function handlePasswordChange(e: FormEvent) {
+    e.preventDefault();
+    setPasswordError("");
+    setPasswordSuccess("");
+
+    if (!currentPassword) {
+      setPasswordError("Current password is required.");
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError("New password must be at least 8 characters long.");
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError("New password and confirm password do not match.");
+      return;
+    }
+    if (currentPassword === newPassword) {
+      setPasswordError("New password must be different from your current password.");
+      return;
+    }
+
+    setPasswordLoading(true);
+    try {
+      const response = await fetch(API + "/api/auth/change-password", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          current_password: currentPassword,
+          new_password: newPassword,
+        }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.detail || "Failed to update password.");
+      }
+
+      setPasswordSuccess("✓ Password successfully updated!");
+      setCurrentPassword("");
+      setNewPassword("");
+      setConfirmPassword("");
+    } catch (err) {
+      setPasswordError(err instanceof Error ? err.message : "Failed to update password.");
+    } finally {
+      setPasswordLoading(false);
+    }
+  }
+
+  // PROFILE SAVE HANDLER
+  async function handleProfileSave(e: FormEvent) {
+    e.preventDefault();
+    setProfileError("");
+    setProfileSuccess("");
+
+    const trimmed = profileName.trim();
+    if (!trimmed) {
+      setProfileError("Display name cannot be empty.");
+      return;
+    }
+
+    setProfileLoading(true);
+    try {
+      const response = await fetch(API + "/api/auth/profile", {
+        method: "PATCH",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ display_name: trimmed }),
+      });
+
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) {
+        throw new Error(data.detail || "Failed to update profile.");
+      }
+
+      setUser((prev) => (prev ? { ...prev, display_name: trimmed } : null));
+      setProfileSuccess("✓ Profile successfully updated!");
+    } catch (err) {
+      setProfileError(err instanceof Error ? err.message : "Failed to update profile.");
+    } finally {
+      setProfileLoading(false);
+    }
+  }
+
+  // LOGOUT ALL SESSIONS
+  async function handleLogoutAll() {
+    const confirmed = window.confirm("Are you sure you want to sign out of all active devices and browsers?");
+    if (!confirmed) return;
+
+    try {
+      await fetch(API + "/api/auth/logout-all", {
+        method: "POST",
+        credentials: "include",
+      });
+      redirectToLogin();
+    } catch {
+      redirectToLogin();
+    }
+  }
+
+  // CLEAR ALL CONVERSATIONS
+  async function handleClearAllConversations() {
+    const confirmed = window.confirm("Are you sure you want to permanently delete all conversations? This action cannot be undone.");
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(API + "/api/conversations/clear", {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (response.ok) {
+        setConversations([]);
+        setActiveConversationId(null);
+        setMessages([]);
+        setViewMode("dashboard");
+        setNotice("All conversations have been deleted.");
+        setSettingsOpen(false);
+      }
+    } catch {
+      setError("An error occurred while deleting conversations.");
+    }
+  }
+
+  // CLEAR ALL DOCUMENTS
+  async function handleClearAllDocuments() {
+    const confirmed = window.confirm("Are you sure you want to permanently delete all uploaded documents? All text chunks and embeddings will be removed.");
+    if (!confirmed) return;
+
+    try {
+      const response = await fetch(API + "/api/documents/clear", {
+        method: "DELETE",
+        credentials: "include",
+      });
+      if (response.ok) {
+        setDocs([]);
+        setSelectedDocId(null);
+        setNotice("All documents have been removed from your library.");
+        setSettingsOpen(false);
+      }
+    } catch {
+      setError("An error occurred while clearing document library.");
+    }
+  }
+
+  // CHAT STREAM
+  async function sendQuestion(overrideText?: string) {
+    const text = (overrideText !== undefined ? overrideText : question).trim();
     if (!text || loading || !docs.length) return;
-    setQuestion("");
+
+    if (overrideText === undefined) {
+      setQuestion("");
+    }
     setError("");
     setNotice("");
-    setMessages((current) => [...current, { role: "user", content: text }]);
     setLoading(true);
+    setViewMode("chat");
+
+    setMessages((current) => [...current, { role: "user", content: text }]);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      const response = await fetch(API + "/api/chat", {
+      let currentConversationId = activeConversationId;
+      if (!currentConversationId) {
+        currentConversationId = await createConversation(false);
+      }
+
+      if (!currentConversationId) {
+        throw new Error("Failed to create conversation.");
+      }
+
+      const response = await fetch(API + "/api/chat/stream", {
         method: "POST",
+        credentials: "include",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ question: text, top_k: 4, minimum_score: 0.35 }),
+        signal: controller.signal,
+        body: JSON.stringify({
+          question: text,
+          top_k: topK,
+          minimum_score: minScore,
+          conversation_id: currentConversationId,
+          document_id: selectedDocId || undefined,
+        }),
       });
-      const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Jawab nahi aa paya.");
-      setMessages((current) => [...current, {
-        role: "assistant",
-        content: data.answer,
-        sources: data.sources || [],
-      }]);
+
+      if (response.status === 401) {
+        redirectToLogin();
+        return;
+      }
+
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to generate answer.");
+      }
+
+      if (!response.body) throw new Error("Stream not supported.");
+
+      // Add assistant placeholder
+      setMessages((current) => [...current, { role: "assistant", content: "", sources: [] }]);
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder("utf-8");
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed || !trimmed.startsWith("data: ")) continue;
+          const payloadStr = trimmed.slice(6);
+
+          try {
+            const data = JSON.parse(payloadStr);
+            if (data.type === "sources") {
+              setMessages((current) => {
+                const updated = [...current];
+                const last = updated[updated.length - 1];
+                if (last && last.role === "assistant") {
+                  updated[updated.length - 1] = { ...last, sources: data.sources || [] };
+                }
+                return updated;
+              });
+            } else if (data.type === "token") {
+              setMessages((current) => {
+                const updated = [...current];
+                const last = updated[updated.length - 1];
+                if (last && last.role === "assistant") {
+                  updated[updated.length - 1] = { ...last, content: last.content + data.token };
+                }
+                return updated;
+              });
+            } else if (data.type === "done") {
+              if (data.full_text) {
+                setMessages((current) => {
+                  const updated = [...current];
+                  const last = updated[updated.length - 1];
+                  if (last && last.role === "assistant") {
+                    updated[updated.length - 1] = { ...last, content: data.full_text };
+                  }
+                  return updated;
+                });
+              }
+            } else if (data.type === "error") {
+              setError(data.error || "Generation error.");
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      await loadConversations();
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Jawab nahi aa paya.");
+      if (e instanceof Error && e.name === "AbortError") {
+        setNotice("Generation stopped.");
+      } else {
+        setMessages((current) => {
+          const last = current[current.length - 1];
+          if (last && last.role === "assistant" && !last.content) {
+            return current.slice(0, -1);
+          }
+          return current;
+        });
+        setError(e instanceof Error ? e.message : "Failed to generate answer.");
+      }
     } finally {
+      abortControllerRef.current = null;
       setLoading(false);
     }
   }
@@ -147,174 +1238,1827 @@ export default function HomePage() {
     }
   }
 
-  function onDrop(event: DragEvent<HTMLDivElement>) {
-    event.preventDefault();
-    setDragging(false);
-    if (event.dataTransfer.files.length) void uploadFiles(event.dataTransfer.files);
-  }
-
   const hasMessages = messages.length > 0;
 
+  // AUTH LOADING STATE
+  if (authChecking) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-page)" }}>
+        <div style={{ textAlign: "center" }}>
+          <img src="/logo.png" alt="FindexFlow" style={{ width: 44, height: 44, marginBottom: 12 }} />
+          <h2 style={{ fontSize: 16, fontWeight: 800, color: "var(--navy-dark)" }}>FindexFlow</h2>
+          <p style={{ color: "var(--text-muted)", fontSize: 13, marginTop: 4 }}>Checking session...</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (authError || !user) {
+    return (
+      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: "var(--bg-page)" }}>
+        <div style={{ maxWidth: 400, width: "100%", background: "var(--bg-card)", padding: 28, borderRadius: 18, border: "1px solid var(--border-card)", boxShadow: "var(--shadow-md)", textAlign: "center" }}>
+          <img src="/logo.png" alt="FindexFlow" style={{ width: 42, height: 42, margin: "0 auto 12px" }} />
+          <h2 style={{ fontSize: 18, fontWeight: 800, color: "var(--navy-dark)" }}>FindexFlow</h2>
+          <p style={{ color: "#dc2626", fontSize: 13, margin: "12px 0 16px", lineHeight: 1.5 }}>{authError || "Session expired."}</p>
+          <button onClick={() => window.location.reload()} className="btn-primary" style={{ margin: "0 auto" }}>Try again</button>
+        </div>
+      </div>
+    );
+  }
+
+  const filteredDocs = docs
+    .filter((d) => {
+      const matchesSearch = d.filename.toLowerCase().includes(docSearchQuery.toLowerCase());
+      if (!matchesSearch) return false;
+      if (docFormatFilter === "all") return true;
+      const ext = d.filename.split(".").pop()?.toLowerCase();
+      if (docFormatFilter === "pdf") return ext === "pdf";
+      if (docFormatFilter === "doc") return ext === "docx" || ext === "doc";
+      if (docFormatFilter === "txt") return ext === "txt";
+      if (docFormatFilter === "md") return ext === "md" || ext === "markdown";
+      return true;
+    })
+    .sort((a, b) => {
+      if (docSortBy === "name") return a.filename.localeCompare(b.filename);
+      if (docSortBy === "size") return b.byte_size - a.byte_size;
+      return new Date(b.uploaded_at).getTime() - new Date(a.uploaded_at).getTime();
+    });
+
   return (
-    <div className="site-shell">
-      <aside className={menuOpen ? "sidebar sidebar-open" : "sidebar"}>
-        <div className="brand">
-          <div className="brand-mark">F</div>
-          <div><strong>FindexFlow</strong><small>DOCUMENT INTELLIGENCE</small></div>
-          <button className="close-menu" aria-label="Close menu" onClick={() => setMenuOpen(false)}>Ã—</button>
+    <div className="app-shell" data-theme={theme}>
+      {/* HIDDEN FILE INPUT */}
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".pdf,.docx,.txt,.md,.markdown,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown"
+        multiple
+        hidden
+        onChange={onFileChange}
+      />
+
+      {/* ==========================================================
+          SIDEBAR (MATCHING EXACT REFERENCE DESIGN)
+      ========================================================== */}
+      <aside className="sidebar">
+        {/* BRAND LOGO & TITLE */}
+        <div className="brand-section">
+          <div className="brand-logo-wrap">
+            <img src="/logo.png" alt="FindexFlow" className="brand-logo-img" />
+          </div>
+          <div className="brand-text">
+            <h1>FindexFlow</h1>
+            <span>DOCUMENT INTELLIGENCE</span>
+          </div>
         </div>
 
-        <div className="side-label">WORKSPACE</div>
-        <div className="workspace">
-          <span className="workspace-icon">âŒ‚</span>
-          <span><b>Personal library</b><small>Local workspace</small></span>
-          <i>âŒ„</i>
-        </div>
-        <button className="new-chat" onClick={() => { setMessages([]); setMenuOpen(false); }}>
-          <span>ï¼‹</span> New conversation
-        </button>
+        {/* PRIMARY NAVIGATION */}
+        <nav className="nav-menu">
+          <button
+            type="button"
+            className={"nav-item " + (activeTab === "home" ? "nav-item-active" : "")}
+            onClick={() => {
+              setActiveTab("home");
+              setViewMode("dashboard");
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+              <polyline points="9 22 9 12 15 12 15 22" />
+            </svg>
+            <span>Home</span>
+          </button>
 
-        <div className="library-title">
-          <span>YOUR DOCUMENTS</span><b>{docs.length}</b>
+          <button
+            type="button"
+            className={"nav-item " + (activeTab === "documents" ? "nav-item-active" : "")}
+            onClick={() => {
+              setActiveTab("documents");
+              setAllDocsOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+              <polyline points="14 2 14 8 20 8" />
+            </svg>
+            <span>My Documents</span>
+          </button>
+
+          <button
+            type="button"
+            className={"nav-item " + (activeTab === "conversations" ? "nav-item-active" : "")}
+            onClick={() => {
+              setActiveTab("conversations");
+              if (messages.length > 0) {
+                setViewMode("chat");
+              } else {
+                void startNewChat();
+              }
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+            </svg>
+            <span>Conversations</span>
+          </button>
+
+          <button
+            type="button"
+            className={"nav-item " + (activeTab === "library" ? "nav-item-active" : "")}
+            onClick={() => {
+              setActiveTab("library");
+              setAllDocsOpen(true);
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <path d="m16.5 9.4-9-5.19M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+            </svg>
+            <span>Library</span>
+          </button>
+
+          <button
+            type="button"
+            className={"nav-item " + (activeTab === "settings" ? "nav-item-active" : "")}
+            onClick={() => {
+              setActiveTab("settings");
+              setSettingsOpen(true);
+              setPasswordSuccess("");
+              setPasswordError("");
+              setProfileSuccess("");
+              setProfileError("");
+              if (user) setProfileName(user.display_name || "");
+            }}
+          >
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            </svg>
+            <span>Settings</span>
+          </button>
+        </nav>
+
+        {/* RECENT CONVERSATIONS */}
+        <div className="sidebar-section-title">
+          <span>RECENT CONVERSATIONS</span>
+          <button type="button" onClick={() => void startNewChat()}>
+            See all →
+          </button>
         </div>
-        <div className="doc-list">
-          {docs.map((doc) => (
-            <div className="doc-row" key={doc.id}>
-              <div className="pdf-tag">PDF</div>
-              <div className="doc-name">
-                <strong title={doc.filename}>{doc.filename}</strong>
-                <small>{doc.page_count} pages Â· {doc.chunk_count} passages</small>
+
+        <div className="conv-list">
+          {conversations.map((conv) => (
+            <div
+              key={conv.id}
+              className={"conv-row " + (activeConversationId === conv.id ? "conv-row-active" : "")}
+              onClick={() => void openConversation(conv.id)}
+            >
+              <div className="conv-icon">
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                  <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                </svg>
               </div>
-              <button className="remove-doc" title="Remove document" aria-label={"Remove " + doc.filename} onClick={() => void removeDoc(doc)}>Ã—</button>
+              <div className="conv-meta">
+                {editingConvId === conv.id ? (
+                  <input
+                    className="conv-rename-input"
+                    autoFocus
+                    value={editingConvTitle}
+                    onChange={(e) => setEditingConvTitle(e.target.value)}
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleRenameConversation(conv.id, editingConvTitle);
+                      if (e.key === "Escape") setEditingConvId(null);
+                    }}
+                    onBlur={() => void handleRenameConversation(conv.id, editingConvTitle)}
+                  />
+                ) : (
+                  <>
+                    <strong title={conv.title || "New conversation"}>
+                      {conv.title || "New conversation"}
+                    </strong>
+                    <small>{getRelativeTime(conv.updated_at || conv.created_at)}</small>
+                  </>
+                )}
+              </div>
+              <div className="conv-actions">
+                <button
+                  type="button"
+                  className="conv-action-btn"
+                  title="Rename chat"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setEditingConvId(conv.id);
+                    setEditingConvTitle(conv.title || "");
+                  }}
+                >
+                  ✎
+                </button>
+                <button
+                  type="button"
+                  className="conv-action-btn"
+                  title="Delete chat"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void removeConversation(conv.id);
+                  }}
+                >
+                  ✕
+                </button>
+              </div>
             </div>
           ))}
-          {!docs.length && <div className="empty-library"><span>â–¤</span><b>No documents yet</b><small>Your PDFs will appear here.</small></div>}
+
+          {!conversations.length && (
+            <div style={{ padding: "12px 10px", fontSize: 11, color: "var(--text-muted)" }}>
+              No conversations yet.
+            </div>
+          )}
         </div>
 
-        <div
-          className={dragging ? "upload-zone upload-active" : "upload-zone"}
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={onDrop}
-        >
-          <input ref={inputRef} type="file" accept=".pdf,application/pdf" multiple hidden onChange={onFileChange} />
-          <div className="upload-icon">â†‘</div>
-          <b>{uploading ? "Indexing PDFsâ€¦" : "Add documents"}</b>
-          <small>Drop PDFs here or browse</small>
-          <button disabled={uploading} onClick={() => inputRef.current?.click()}>Browse files</button>
-        </div>
+        {/* SIDEBAR BOTTOM SECTION */}
+        <div className="sidebar-bottom">
+          {/* UPGRADE TO PRO CARD */}
+          <div className="upgrade-card" onClick={() => setHowItWorksOpen(true)}>
+            <div className="upgrade-icon-wrap">👑</div>
+            <div className="upgrade-text">
+              <b>Upgrade to Pro</b>
+              <p>Get more documents & advanced features.</p>
+            </div>
+            <span className="upgrade-arrow">›</span>
+          </div>
 
-        <div className="privacy">
-          <span>â—</span><div><b>Private by default</b><small>Local-first workspace</small></div>
+          {/* USER PROFILE ROW */}
+          <div
+            className="user-profile-row"
+            onClick={openUserProfile}
+            title="Open Profile & Account"
+          >
+            <div className="user-avatar">
+              {user.display_name?.charAt(0)?.toUpperCase() || "A"}
+            </div>
+            <div className="user-details">
+              <span className="user-name">{user.display_name || "User"}</span>
+              <span className="user-email">{user.email}</span>
+            </div>
+            <button
+              type="button"
+              className="user-menu-btn"
+              onClick={(e) => {
+                e.stopPropagation();
+                setUserMenuOpen((prev) => !prev);
+              }}
+              aria-label="User menu"
+              title="More options"
+            >
+              ⋮
+            </button>
+
+            {userMenuOpen && (
+              <div className="logout-dropdown" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    openUserProfile();
+                  }}
+                >
+                  👤 Profile & Account
+                </button>
+                <button
+                  type="button"
+                  className="logout-danger-btn"
+                  onClick={() => {
+                    setUserMenuOpen(false);
+                    void logout();
+                  }}
+                >
+                  🚪 Logout
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </aside>
 
-      <main className="main">
-        <header className="topbar">
-          <div className="crumbs">
-            <button className="menu-button" aria-label="Open menu" onClick={() => setMenuOpen(true)}>â˜°</button>
-            <span>Workspace</span><i>/</i><b>Knowledge assistant</b>
+      {/* ==========================================================
+          MAIN CONTENT (TOPBAR + DASHBOARD / CHAT)
+      ========================================================== */}
+      <main className="main-wrapper">
+        {/* TOP NAVBAR */}
+        <header className="top-navbar">
+          <div className="search-bar-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+              <circle cx="11" cy="11" r="8" />
+              <line x1="21" y1="21" x2="16.65" y2="16.65" />
+            </svg>
+            <input
+              ref={searchInputRef}
+              type="text"
+              className="search-input"
+              placeholder="Search documents, topics or ask anything..."
+              value={question}
+              onChange={(e) => setQuestion(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  void sendQuestion();
+                }
+              }}
+            />
+            <span className="search-shortcut">Ctrl K</span>
           </div>
-          <div className="top-actions">
-            <div className={online && ollama ? "status status-good" : "status"}>
-              <span />{!online ? "Connecting" : ollama ? "AI ready" : "Backend connected"}
+
+          <div className="top-navbar-actions">
+            <button
+              type="button"
+              className="nav-icon-btn theme-toggle-btn"
+              title={theme === "light" ? "Switch to Dark Mode" : "Switch to Light Mode"}
+              onClick={() => toggleTheme()}
+              aria-label="Toggle theme"
+            >
+              {theme === "light" ? (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                </svg>
+              ) : (
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="12" r="5" />
+                  <line x1="12" y1="1" x2="12" y2="3" />
+                  <line x1="12" y1="21" x2="12" y2="23" />
+                  <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                  <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                  <line x1="1" y1="12" x2="3" y2="12" />
+                  <line x1="21" y1="12" x2="23" y2="12" />
+                  <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                  <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                </svg>
+              )}
+            </button>
+
+            <button
+              type="button"
+              className="nav-icon-btn"
+              title="Notifications"
+              onClick={() => setNotice("No new notifications.")}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9" />
+                <path d="M13.73 21a2 2 0 0 1-3.46 0" />
+              </svg>
+              <span className="bell-badge" />
+            </button>
+
+            <div
+              className="user-avatar"
+              style={{ width: 38, height: 38, fontSize: 14 }}
+              title="Open Profile & Account"
+              onClick={openUserProfile}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  openUserProfile();
+                }
+              }}
+            >
+              {user.display_name?.charAt(0)?.toUpperCase() || "A"}
             </div>
-            <div className="avatar">A</div>
           </div>
         </header>
 
-        <section className={hasMessages ? "main-content has-chat" : "main-content"}>
-          {!hasMessages ? (
-            <div className="welcome">
-              <div className="eyebrow"><span>âœ¦</span> YOUR DOCUMENTS, IN CONVERSATION</div>
-              <h1>Everything you need,<br /><em>already in your files.</em></h1>
-              <p className="intro">Ask a question. Get a clear answer grounded in your PDFs, with the exact pages that support it.</p>
-              <div className="trust-row"><span>â—ˆ &nbsp;Answers with sources</span><i /><span>âŒ‚ &nbsp;Local-first workspace</span></div>
+        {/* PAGE CONTENT */}
+        <div className="page-container">
+          {viewMode === "dashboard" || !hasMessages ? (
+            <>
+              {/* HERO BANNER SECTION */}
+              <section className="hero-banner">
+                <div className="hero-left">
+                  <div className="hero-eyebrow">
+                    <span>✦</span> YOUR DOCUMENTS, IN CONVERSATION
+                  </div>
 
-              {docs.length ? (
-                <div className="suggestions">
-                  <div className="suggestion-label">A FEW WAYS TO BEGIN</div>
-                  <div className="suggestion-grid">
-                    {prompts.map((prompt, i) => (
-                      <button key={prompt} onClick={() => setQuestion(prompt)}>
-                        <span className={"suggestion-icon icon-" + i}>{i === 0 ? "âœ¦" : i === 1 ? "â—·" : "â‰‹"}</span>
-                        <span>{prompt}</span><i>â†—</i>
-                      </button>
-                    ))}
+                  <h1 className="hero-title">
+                    Ask. Learn. Draft.
+                    <em>All from your PDFs.</em>
+                  </h1>
+
+                  <p className="hero-desc">
+                    Get instant, reliable answers with page references and build your
+                    personal knowledge library.
+                  </p>
+
+                  <div className="hero-cta-group">
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => inputRef.current?.click()}
+                      disabled={uploading}
+                    >
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="17 8 12 3 7 8" />
+                        <line x1="12" y1="3" x2="12" y2="15" />
+                      </svg>
+                      <span>{uploading ? "Uploading..." : "Upload PDF →"}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      className="btn-secondary"
+                      onClick={() => setHowItWorksOpen(true)}
+                    >
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                        <polygon points="5 3 19 12 5 21 5 3" />
+                      </svg>
+                      <span>See How It Works</span>
+                    </button>
+                  </div>
+
+                  {/* 4 FEATURE PILLS */}
+                  <div className="hero-features-row">
+                    <div className="feature-pill">
+                      <div className="feature-icon-circle feat-icon-1">📄</div>
+                      <span>Grounded in your PDFs</span>
+                    </div>
+
+                    <div className="feature-pill">
+                      <div className="feature-icon-circle feat-icon-2">🎯</div>
+                      <span>Exact page references</span>
+                    </div>
+
+                    <div className="feature-pill">
+                      <div className="feature-icon-circle feat-icon-3">⚡</div>
+                      <span>Fast, reliable answers</span>
+                    </div>
+
+                    <div className="feature-pill">
+                      <div className="feature-icon-circle feat-icon-4">🔒</div>
+                      <span>Your data stays private</span>
+                    </div>
                   </div>
                 </div>
-              ) : (
-                <div className="first-file">
-                  <div className="first-file-icon">ï¼‹</div>
-                  <div><b>Start with a PDF</b><p>Add a report, handbook, or notes to create your searchable library.</p></div>
-                  <button onClick={() => inputRef.current?.click()}>Choose PDF</button>
-                </div>
-              )}
-            </div>
-          ) : (
-            <div className="conversation">
-              <div className="conversation-top">
-                <div><div className="eyebrow"><span>âœ¦</span> DOCUMENT ASSISTANT</div><h2>Conversation</h2></div>
-                <button className="start-over" onClick={() => setMessages([])}>Start over</button>
-              </div>
-              {messages.map((message, index) => (
-                <article className={"message message-" + message.role} key={index}>
-                  <div className="message-avatar">{message.role === "user" ? "A" : "f"}</div>
-                  <div className="message-body">
-                    <div className="message-name">{message.role === "user" ? "You" : "FindexFlow"}
-                      {message.role === "assistant" && <span>GROUNDED ANSWER</span>}
+
+                {/* HERO RIGHT - DYNAMIC 3D GRAPHIC CARD STACK */}
+                <div className="hero-right">
+                  <div className="doc-card-stack">
+                    <div className="back-doc-sheet">
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
+                        <span className={"file-type-badge " + bgBadge.className}>
+                          {bgBadge.label}
+                        </span>
+                        <b style={{ fontSize: 11, color: "#0c2340", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
+                          {backgroundDoc ? backgroundDoc.filename : "DBMS Notes.pdf"}
+                        </b>
+                      </div>
+                      <small style={{ fontSize: 9.5, color: "#64748b" }}>
+                        {backgroundDoc ? `${backgroundDoc.page_count} page${backgroundDoc.page_count === 1 ? "" : "s"}` : "320 pages"}
+                      </small>
                     </div>
-                    <div className="message-text">{message.content}</div>
-                    {!!message.sources?.length && (
-                      <div className="sources">
-                        <div className="sources-title"><b>Sources</b><small>{message.sources.length} passages</small></div>
-                        <div className="source-grid">
-                          {message.sources.map((source, i) => (
-                            <div className="source" key={source.filename + source.page_number + i}>
-                              <span className="source-index">[{i + 1}]</span>
-                              <div><b>{source.filename}</b><small>Page {source.page_number} Â· match {source.score.toFixed(2)}</small><p>{source.text}</p></div>
-                            </div>
-                          ))}
+
+                    <div className="floating-chat-card">
+                      <div className="float-card-header">
+                        <div className="float-card-avatar">
+                          <img src="/logo.png" alt="FindexFlow" style={{ width: 16, height: 16, objectFit: "contain" }} />
                         </div>
+                        <div className="float-card-title">
+                          <b title={activePreviewDoc ? activePreviewDoc.filename : "DBMS Notes.pdf"}>
+                            {activePreviewDoc ? (activePreviewDoc.filename.length > 24 ? activePreviewDoc.filename.slice(0, 22) + "…" : activePreviewDoc.filename) : "DBMS Notes.pdf"}
+                          </b>
+                          <small>
+                            {activePreviewDoc ? `${activePreviewDoc.page_count} page${activePreviewDoc.page_count === 1 ? "" : "s"}` : "320 pages"}
+                            {selectedDoc && " • Active Filter"}
+                          </small>
+                        </div>
+                      </div>
+
+                      <div
+                        className="float-question-pill"
+                        title="Click to ask this question"
+                        onClick={() => {
+                          setQuestion(sampleQA.question);
+                          searchInputRef.current?.focus();
+                        }}
+                        style={{ cursor: "pointer" }}
+                      >
+                        {sampleQA.question}
+                      </div>
+
+                      <p className="float-answer-body">
+                        {sampleQA.answer}
+                      </p>
+
+                      <div style={{ marginBottom: 8 }}>
+                        <span className="float-page-tag">
+                          <span>⊙</span> Page {sampleQA.page}
+                        </span>
+                      </div>
+
+                      <div className="float-sources-footer">
+                        <span>Sources ⌄</span>
+                        {sampleQA.sources.map((s, idx) => (
+                          <b key={idx}>{s}</b>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="preview-annotation-badge">
+                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                        <line x1="17" y1="17" x2="7" y2="7" />
+                        <polyline points="7 17 7 7 17 7" />
+                      </svg>
+                      <span>Answers with sources</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              {/* LOWER DASHBOARD (RECENTLY OPENED + QUICK ACTIONS) */}
+              <section className="lower-dashboard-grid">
+                {/* RECENTLY OPENED CARD */}
+                <div className="dashboard-card">
+                  <div className="card-topbar">
+                    <div className="card-title-group">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                        <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                      </svg>
+                      <h2>Recently opened</h2>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="card-topbar-link"
+                      onClick={() => setAllDocsOpen(true)}
+                    >
+                      View all →
+                    </button>
+                  </div>
+
+                  <div className="recent-docs-list">
+                    {(selectedDocId
+                      ? [
+                          ...docs.filter((d) => d.id === selectedDocId),
+                          ...docs.filter((d) => d.id !== selectedDocId),
+                        ]
+                      : docs
+                    ).slice(0, 4).map((doc) => {
+                      const badge = getFileBadge(doc.filename);
+                      const isSelected = selectedDocId === doc.id;
+
+                      return (
+                        <div
+                          key={doc.id}
+                          className={"recent-doc-item " + (isSelected ? "recent-doc-active" : "")}
+                          onClick={() => setSelectedDocId((prev) => (prev === doc.id ? null : doc.id))}
+                          title="Click to filter chat scope"
+                        >
+                          <span className={"file-type-badge " + badge.className}>
+                            {badge.label}
+                          </span>
+
+                          <div className="recent-doc-info">
+                            <strong title={doc.filename}>{doc.filename}</strong>
+                            <small>
+                              {formatBytes(doc.byte_size)} • {doc.page_count} pages • Added{" "}
+                              {getRelativeTime(doc.uploaded_at)}
+                              {isSelected && " (Active Filter)"}
+                            </small>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="recent-doc-menu"
+                            title="Delete file"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void removeDoc(doc);
+                            }}
+                          >
+                            ⋮
+                          </button>
+                        </div>
+                      );
+                    })}
+
+                    {!docs.length && (
+                      <div className="no-docs-hint">
+                        No documents indexed yet. Click <b>Upload PDF</b> to add your first file.
                       </div>
                     )}
                   </div>
-                </article>
+                </div>
+
+                {/* QUICK ACTIONS CARD */}
+                <div className="dashboard-card">
+                  <div className="card-topbar">
+                    <div className="card-title-group">
+                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                        <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                      </svg>
+                      <h2>Quick Actions</h2>
+                    </div>
+                  </div>
+
+                  <div className="quick-actions-grid">
+                    <div
+                      className="action-tile action-tile-upload"
+                      onClick={() => inputRef.current?.click()}
+                    >
+                      <div className="action-tile-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                          <polyline points="17 8 12 3 7 8" />
+                          <line x1="12" y1="3" x2="12" y2="15" />
+                        </svg>
+                      </div>
+                      <span>Upload PDF</span>
+                    </div>
+
+                    <div
+                      className="action-tile action-tile-chat"
+                      onClick={() => void startNewChat()}
+                    >
+                      <div className="action-tile-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
+                        </svg>
+                      </div>
+                      <span>New conversation</span>
+                    </div>
+
+                    <div
+                      className="action-tile action-tile-lib"
+                      onClick={() => setAllDocsOpen(true)}
+                    >
+                      <div className="action-tile-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                          <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                        </svg>
+                      </div>
+                      <span>Browse library</span>
+                    </div>
+
+                    <div
+                      className="action-tile action-tile-insights"
+                      onClick={() => setInsightsOpen(true)}
+                    >
+                      <div className="action-tile-icon">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                          <line x1="18" y1="20" x2="18" y2="10" />
+                          <line x1="12" y1="20" x2="12" y2="4" />
+                          <line x1="6" y1="20" x2="6" y2="14" />
+                        </svg>
+                      </div>
+                      <span>View insights</span>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            </>
+          ) : (
+            /* ==========================================================
+               ACTIVE CONVERSATION VIEW
+            ========================================================== */
+            <div className="conversation-thread">
+              <div className="thread-topbar">
+                <div className="thread-title-area">
+                  <button
+                    type="button"
+                    className="thread-back-btn"
+                    onClick={() => setViewMode("dashboard")}
+                    title="Return to Dashboard"
+                  >
+                    ← Dashboard
+                  </button>
+                  <div className="thread-title-wrap">
+                    <h2>
+                      {conversations.find((c) => c.id === activeConversationId)?.title || "Conversation"}
+                    </h2>
+                    <div className="thread-meta-row">
+                      {selectedDoc ? (
+                        <span className="thread-doc-badge" title={`Filtered to ${selectedDoc.filename}`}>
+                          📄 {selectedDoc.filename}
+                        </span>
+                      ) : (
+                        <span className="thread-doc-badge">📚 All Documents Library</span>
+                      )}
+                      <span className="thread-count-badge">
+                        {messages.length} message{messages.length !== 1 ? "s" : ""}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="thread-actions-group">
+                  <button
+                    type="button"
+                    className="thread-action-btn"
+                    title="Export chat as Markdown (.md)"
+                    onClick={exportChatAsMarkdown}
+                    disabled={!messages.length}
+                  >
+                    📥 Export Chat
+                  </button>
+                  <button
+                    type="button"
+                    className="thread-action-btn thread-new-chat-btn"
+                    onClick={() => void startNewChat()}
+                    disabled={loading}
+                  >
+                    + New Chat
+                  </button>
+                </div>
+              </div>
+
+              {messages.map((message, index) => (
+                <div
+                  key={index}
+                  className={"chat-bubble " + (message.role === "user" ? "chat-bubble-user" : "chat-bubble-assistant")}
+                >
+                  <div
+                    className="bubble-avatar"
+                    style={message.role === "user" ? { cursor: "pointer" } : undefined}
+                    title={message.role === "user" ? "Open Profile & Account" : undefined}
+                    onClick={message.role === "user" ? openUserProfile : undefined}
+                  >
+                    {message.role === "user" ? (
+                      user?.display_name?.charAt(0)?.toUpperCase() || "U"
+                    ) : (
+                      <img src="/logo.png" alt="FindexFlow" style={{ width: 22, height: 22, objectFit: "contain" }} />
+                    )}
+                  </div>
+
+                  <div className="bubble-content-card">
+                    <div className="bubble-sender-name">
+                      <div className="sender-meta-group">
+                        <span className="sender-name-text">
+                          {message.role === "user" ? user?.display_name || "You" : "FindexFlow"}
+                        </span>
+                        {message.role === "assistant" && (
+                          <>
+                            <span className="assistant-pill-tag">✦ AI Assistant</span>
+                            {!!message.sources?.length && (
+                              <span className="grounded-pill-tag" title="Verified against document citations">
+                                ✓ Grounded
+                              </span>
+                            )}
+                          </>
+                        )}
+                      </div>
+
+                      {message.role === "assistant" && message.content && (
+                        <div className="message-toolbar-actions">
+                          <button
+                            type="button"
+                            className="copy-btn"
+                            onClick={() => void copyToClipboard(message.content, index)}
+                            title="Copy full response"
+                          >
+                            {copiedIndex === index ? "✓ Copied" : "📋 Copy"}
+                          </button>
+
+                          <button
+                            type="button"
+                            className={`reaction-btn ${messageReactions[index] === "like" ? "active-like" : ""}`}
+                            onClick={() => handleReaction(index, "like")}
+                            title="Helpful response"
+                          >
+                            👍
+                          </button>
+                          <button
+                            type="button"
+                            className={`reaction-btn ${messageReactions[index] === "dislike" ? "active-dislike" : ""}`}
+                            onClick={() => handleReaction(index, "dislike")}
+                            title="Needs improvement"
+                          >
+                            👎
+                          </button>
+
+                          {index === messages.length - 1 && !loading && (
+                            <button
+                              type="button"
+                              className="regenerate-mini-btn"
+                              onClick={() => void regenerateLastResponse()}
+                              title="Regenerate this response"
+                            >
+                              🔄 Retry
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+
+                    {message.role === "assistant" ? (
+                      <FormattedMessage content={message.content} />
+                    ) : (
+                      <p style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.65 }}>
+                        {message.content}
+                      </p>
+                    )}
+
+                    {!!message.sources?.length && (() => {
+                      const groupedPages = getGroupedSources(message.sources);
+                      const totalPassages = message.sources.length;
+                      const isExpanded = !!expandedSources[index];
+
+                      return (
+                        <div className="message-sources">
+                          <div className="sources-pill-bar">
+                            <button
+                              type="button"
+                              className={`sources-toggle-btn ${isExpanded ? "active" : ""}`}
+                              onClick={() => toggleSources(index)}
+                              title={isExpanded ? "Collapse source citations" : "View source citations"}
+                            >
+                              <span className="sources-icon">📚</span>
+                              <span className="sources-toggle-label">Sources ({totalPassages})</span>
+                              <span className="sources-toggle-chevron">{isExpanded ? "▴" : "⌄"}</span>
+                            </button>
+
+                            <div className="sources-chips-list">
+                              {groupedPages.map((grp) => {
+                                const isGroupSelected = isExpanded && grp.indices.includes(selectedSourceCard[index] ?? -1);
+                                const matchPercent = Math.round((grp.maxScore || 0) * 100);
+                                return (
+                                  <button
+                                    key={grp.page_number}
+                                    type="button"
+                                    className={`source-chip-pill ${isGroupSelected ? "selected" : ""}`}
+                                    onClick={() => handleSelectSource(index, grp.indices[0])}
+                                    title={`${grp.filename} • Page ${grp.page_number} (${grp.count} excerpt${grp.count > 1 ? "s" : ""}, ${matchPercent}% match) - Click to view`}
+                                  >
+                                    <span className="chip-doc-icon">📄</span>
+                                    <span>Page {grp.page_number}</span>
+                                    {grp.count > 1 && (
+                                      <span className="chip-count-pill" title={`${grp.count} excerpts from this page`}>
+                                        {grp.count}
+                                      </span>
+                                    )}
+                                    {grp.maxScore > 0 && <span className="chip-score-dot" />}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+
+                          {isExpanded && (
+                            <div className="sources-drawer">
+                              <div className="sources-drawer-header">
+                                <div className="sources-drawer-title">
+                                  <span className="drawer-title-icon">📚</span>
+                                  <span>
+                                    {totalPassages} passage{totalPassages > 1 ? "s" : ""} cited from {groupedPages.length} page{groupedPages.length > 1 ? "s" : ""}
+                                  </span>
+                                </div>
+                                <button
+                                  type="button"
+                                  className="sources-drawer-close"
+                                  onClick={() => toggleSources(index)}
+                                  title="Collapse citations"
+                                >
+                                  Collapse ▴
+                                </button>
+                              </div>
+
+                              <div className="sources-drawer-grid">
+                                {message.sources.map((src, sIdx) => {
+                                  const isSelected = selectedSourceCard[index] === sIdx;
+                                  const passageKey = `${index}-${sIdx}`;
+                                  const isPassageCopied = copiedPassageId === passageKey;
+                                  const matchPercent = Math.round((src.score || 0) * 100);
+
+                                  return (
+                                    <div
+                                      key={sIdx}
+                                      className={`source-drawer-card ${isSelected ? "highlighted" : ""}`}
+                                      id={`source-card-${index}-${sIdx}`}
+                                    >
+                                      <div className="drawer-card-top">
+                                        <div className="drawer-card-file" title={src.filename}>
+                                          <span className="file-doc-icon">📄</span>
+                                          <span className="file-name-text">{src.filename}</span>
+                                        </div>
+
+                                        <div className="drawer-card-meta">
+                                          <span className="drawer-page-badge">Page {src.page_number}</span>
+                                          {src.score > 0 && (
+                                            <span className="drawer-score-badge" title={`Relevance score: ${src.score.toFixed(2)}`}>
+                                              {matchPercent}% match
+                                            </span>
+                                          )}
+                                          <button
+                                            type="button"
+                                            className="drawer-copy-btn"
+                                            onClick={() => void copyPassage(src.text, passageKey)}
+                                            title="Copy this excerpt"
+                                          >
+                                            {isPassageCopied ? "✓ Copied" : "📋 Copy"}
+                                          </button>
+                                        </div>
+                                      </div>
+
+                                      <div className="drawer-card-body">
+                                        <p className="drawer-passage-text">{src.text}</p>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </div>
+                </div>
               ))}
-              {loading && <div className="message message-assistant"><div className="message-avatar">F</div><div className="message-body"><div className="message-name">FindexFlow</div><div className="typing"><span /><span /><span /><i>Searching your documents</i></div></div></div>}
+
+              {loading && (
+                <div className="chat-bubble chat-bubble-assistant">
+                  <div className="bubble-avatar">
+                    <img src="/logo.png" alt="FindexFlow" style={{ width: 22, height: 22, objectFit: "contain" }} />
+                  </div>
+                  <div className="bubble-content-card">
+                    <div className="typing-dots">
+                      <span />
+                      <span />
+                      <span />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               <div ref={endRef} />
             </div>
           )}
+        </div>
 
-          {error && <div className="notice error" role="alert"><b>!</b>{error}<button onClick={() => setError("")}>Ã—</button></div>}
-          {notice && !error && <div className="notice success" role="status"><b>âœ“</b>{notice}<button onClick={() => setNotice("")}>Ã—</button></div>}
-
-          <div className="composer-wrap">
-            {!online && <div className="backend-hint">Start the backend server to upload and chat.</div>}
-            {online && !ollama && <div className="backend-hint">Start Ollama and load a model to generate answers.</div>}
-            <form className="composer" onSubmit={submit}>
+        {/* ==========================================================
+            CHATGPT / GEMINI STYLE 2-TIER FLOATING BOTTOM COMPOSER
+        ========================================================== */}
+        <div className="composer-dock">
+          <form className="composer-card" onSubmit={submit}>
+            {/* TOP ROW: FULL-WIDTH AUTO-GROWING TEXTAREA */}
+            <div className="composer-textarea-wrap">
               <textarea
+                ref={textareaRef}
+                className="composer-textarea"
+                rows={1}
+                placeholder={
+                  docs.length
+                    ? selectedDoc
+                      ? `Ask about "${selectedDoc.filename}"...`
+                      : "Ask anything about your documents..."
+                    : "Upload a document to start asking questions..."
+                }
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={onKeyDown}
-                placeholder={docs.length ? "Ask anything about your documentsâ€¦" : "Add a PDF first to start a conversation"}
-                rows={1}
-                disabled={!online || !ollama || !docs.length || loading}
-                aria-label="Ask your documents"
+                disabled={!online || loading || !docs.length}
               />
-              <div className="composer-bottom">
-                <span className="grounding"><i /> Answers grounded in your PDFs</span>
-                <div><small>Enter to send Â· Shift + Enter for a new line</small>
-                  <button type="submit" aria-label="Send question" disabled={!question.trim() || !online || !docs.length || loading}>â†‘</button>
+            </div>
+
+            {/* BOTTOM ROW: ACTIONS BAR */}
+            <div className="composer-bottom-bar">
+              {/* LEFT GROUP: ATTACH BUTTON (+) & ACTIVE FILTER CHIP */}
+              <div className="composer-bottom-left">
+                <button
+                  type="button"
+                  className="composer-action-icon-btn"
+                  title="Attach Document"
+                  onClick={() => inputRef.current?.click()}
+                  disabled={uploading}
+                  aria-label="Attach Document"
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="12" y1="5" x2="12" y2="19" />
+                    <line x1="5" y1="12" x2="19" y2="12" />
+                  </svg>
+                </button>
+
+                {selectedDoc && (
+                  <div
+                    className="composer-filter-chip"
+                    title="Click to remove filter and search all documents"
+                    onClick={() => setSelectedDocId(null)}
+                  >
+                    <span>📄 {selectedDoc.filename.length > 20 ? selectedDoc.filename.slice(0, 18) + "…" : selectedDoc.filename}</span>
+                    <span className="filter-chip-close">✕</span>
+                  </div>
+                )}
+              </div>
+
+              {/* RIGHT GROUP: SCOPE / MIC / SEND */}
+              <div className="composer-bottom-right">
+                {docs.length > 1 && !selectedDoc && (
+                  <select
+                    className="composer-scope-dropdown"
+                    value={selectedDocId || ""}
+                    onChange={(e) => setSelectedDocId(e.target.value || null)}
+                    title="Search scope"
+                  >
+                    <option value="">All Documents ({docs.length})</option>
+                    {docs.map((d) => (
+                      <option key={d.id} value={d.id}>
+                        {d.filename.length > 18 ? d.filename.slice(0, 16) + "…" : d.filename}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {/* MICROPHONE BUTTON */}
+                <button
+                  type="button"
+                  className={"composer-mic-btn " + (isListening ? "composer-mic-active" : "")}
+                  onClick={toggleVoiceInput}
+                  title={isListening ? "Listening... Click to stop" : "Voice input (Speak to dictate)"}
+                  aria-label="Voice input"
+                >
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z" />
+                    <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+                    <line x1="12" y1="19" x2="12" y2="22" />
+                  </svg>
+                </button>
+
+                {/* SEND / STOP CIRCLE BUTTON */}
+                {loading ? (
+                  <button
+                    type="button"
+                    className="composer-send-circle-btn composer-stop-circle-btn"
+                    title="Stop generating"
+                    onClick={handleStopGeneration}
+                    aria-label="Stop generating"
+                  >
+                    <svg width="11" height="11" viewBox="0 0 24 24" fill="currentColor">
+                      <rect x="4" y="4" width="16" height="16" rx="2" />
+                    </svg>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    className="composer-send-circle-btn"
+                    disabled={!question.trim() || !docs.length}
+                    aria-label="Send"
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="12" y1="19" x2="12" y2="5" />
+                      <polyline points="5 12 12 5 19 12" />
+                    </svg>
+                  </button>
+                )}
+              </div>
+            </div>
+          </form>
+
+          {/* DOCK CAPTION */}
+          <div className="composer-dock-caption">
+            <span>● Answers grounded in your documents</span>
+            <span>•</span>
+            <span>Citations with page numbers</span>
+            <span>•</span>
+            <span>Enter to send</span>
+          </div>
+        </div>
+
+        {/* NOTICES */}
+        {error && (
+          <div className="app-notice app-notice-error">
+            <span>!</span>
+            <span>{error}</span>
+            <button onClick={() => setError("")} style={{ border: 0, background: "none", cursor: "pointer", marginLeft: "auto" }}>✕</button>
+          </div>
+        )}
+
+        {notice && !error && (
+          <div className="app-notice app-notice-success">
+            <span>✓</span>
+            <span>{notice}</span>
+            <button onClick={() => setNotice("")} style={{ border: 0, background: "none", cursor: "pointer", marginLeft: "auto" }}>✕</button>
+          </div>
+        )}
+
+        {/* MODAL: ALL DOCUMENTS MANAGER */}
+        {allDocsOpen && (
+          <div className="modal-overlay" onClick={() => setAllDocsOpen(false)}>
+            <div className="modal-box modal-box-large" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
+              <div className="modal-header">
+                <div>
+                  <h3 style={{ margin: 0 }}>Document Library</h3>
+                  <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "3px 0 0" }}>
+                    {docs.length} indexed documents available for semantic search and citation grounded answers.
+                  </p>
+                </div>
+                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    style={{ padding: "8px 14px", fontSize: 12 }}
+                    onClick={() => {
+                      inputRef.current?.click();
+                    }}
+                    disabled={uploading}
+                  >
+                    + Upload File
+                  </button>
+                  <button
+                    type="button"
+                    className="modal-close-btn"
+                    onClick={() => setAllDocsOpen(false)}
+                  >
+                    ✕
+                  </button>
                 </div>
               </div>
-            </form>
-            <div className="disclaimer">FindexFlow can make mistakes. Check cited pages for important details.</div>
+
+              {/* SEARCH & FILTERS BAR */}
+              <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}>
+                <div style={{ flex: 1, minWidth: 200, position: "relative" }}>
+                  <input
+                    type="text"
+                    className="settings-input"
+                    placeholder="Search by filename..."
+                    value={docSearchQuery}
+                    onChange={(e) => setDocSearchQuery(e.target.value)}
+                    style={{ padding: "8px 12px", fontSize: 13 }}
+                  />
+                  {docSearchQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setDocSearchQuery("")}
+                      style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: 0, color: "var(--text-muted)", cursor: "pointer", fontSize: 13 }}
+                    >
+                      ✕
+                    </button>
+                  )}
+                </div>
+
+                {/* FORMAT PILLS */}
+                <div style={{ display: "flex", gap: 6 }}>
+                  {(["all", "pdf", "doc", "txt", "md"] as const).map((fmt) => (
+                    <button
+                      key={fmt}
+                      type="button"
+                      onClick={() => setDocFormatFilter(fmt)}
+                      style={{
+                        padding: "6px 12px",
+                        borderRadius: 8,
+                        fontSize: 12,
+                        fontWeight: 600,
+                        border: "1px solid var(--border-subtle)",
+                        cursor: "pointer",
+                        background: docFormatFilter === fmt ? "var(--navy-dark)" : "var(--bg-card)",
+                        color: docFormatFilter === fmt ? "#ffffff" : "var(--text-secondary)",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      {fmt.toUpperCase()}
+                    </button>
+                  ))}
+                </div>
+
+                {/* SORT SELECT */}
+                <select
+                  className="settings-select"
+                  value={docSortBy}
+                  onChange={(e) => setDocSortBy(e.target.value as "date" | "name" | "size")}
+                  style={{ width: "auto", padding: "7px 12px", fontSize: 12 }}
+                >
+                  <option value="date">Newest First</option>
+                  <option value="name">Name (A-Z)</option>
+                  <option value="size">File Size</option>
+                </select>
+              </div>
+
+              {/* DOCUMENTS LIST */}
+              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "50vh", overflowY: "auto", paddingRight: 4 }}>
+                {filteredDocs.map((d) => {
+                  const badge = getFileBadge(d.filename);
+                  const isSelected = selectedDocId === d.id;
+                  return (
+                    <div
+                      key={d.id}
+                      style={{
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 12,
+                        padding: "12px 14px",
+                        borderRadius: 12,
+                        border: isSelected ? "2px solid #3b82f6" : "1px solid var(--border-subtle)",
+                        background: isSelected ? "rgba(59, 130, 246, 0.08)" : "var(--bg-card)",
+                        transition: "all 0.15s ease",
+                      }}
+                    >
+                      <div className={"file-type-badge " + badge.className}>
+                        {badge.label}
+                      </div>
+
+                      <div style={{ flex: 1, minWidth: 0 }}>
+                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+                          <strong style={{ fontSize: 13, color: "var(--navy-dark)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {d.filename}
+                          </strong>
+                          {isSelected && (
+                            <span style={{ fontSize: 10, fontWeight: 700, color: "#3b82f6", background: "rgba(59, 130, 246, 0.15)", padding: "1px 6px", borderRadius: 4 }}>
+                              Active Filter
+                            </span>
+                          )}
+                        </div>
+                        <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
+                          {formatBytes(d.byte_size)} • {d.page_count} pages • {d.chunk_count} passages • Added {getRelativeTime(d.uploaded_at)}
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                        <button
+                          type="button"
+                          className="btn-secondary"
+                          style={{ padding: "6px 12px", fontSize: 11.5, borderRadius: 8 }}
+                          onClick={() => {
+                            setSelectedDocId(isSelected ? null : d.id);
+                            setAllDocsOpen(false);
+                            setNotice(isSelected ? "Document filter removed." : `Filtered chat to "${d.filename}"`);
+                          }}
+                        >
+                          {isSelected ? "Clear Filter" : "Select & Chat"}
+                        </button>
+
+                        <button
+                          type="button"
+                          className="settings-btn-danger"
+                          style={{ padding: "6px 10px", fontSize: 11.5, borderRadius: 8 }}
+                          title="Delete document"
+                          onClick={() => void removeDoc(d)}
+                        >
+                          🗑️
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {!filteredDocs.length && (
+                  <div className="no-docs-hint" style={{ padding: 32 }}>
+                    {docs.length === 0 ? "No documents uploaded yet." : "No documents match your search criteria."}
+                  </div>
+                )}
+              </div>
+            </div>
           </div>
-        </section>
+        )}
+
+        {/* MODAL: SEE HOW IT WORKS */}
+        {howItWorksOpen && (
+          <div className="modal-overlay" onClick={() => setHowItWorksOpen(false)}>
+            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3>See How It Works</h3>
+                <button type="button" className="modal-close-btn" onClick={() => setHowItWorksOpen(false)}>✕</button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 14, fontSize: 13, lineHeight: 1.6, color: "var(--text-secondary)" }}>
+                <div>
+                  <b style={{ color: "var(--navy-dark)" }}>1. Upload Your Documents</b>
+                  <p>Upload PDF, Word (.docx), or Markdown (.md, .txt) files. Text is automatically parsed, chunked, and indexed into the local vector search engine.</p>
+                </div>
+                <div>
+                  <b style={{ color: "var(--navy-dark)" }}>2. Ask Any Question</b>
+                  <p>Filter by a specific document or query your entire library in plain English with natural language questions.</p>
+                </div>
+                <div>
+                  <b style={{ color: "var(--navy-dark)" }}>3. Grounded Answers with Citations</b>
+                  <p>The AI verifies document passages and streams transparent responses with exact page numbers and clickable source references.</p>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: LIBRARY & INSIGHTS */}
+        {insightsOpen && (
+          <div className="modal-overlay" onClick={() => setInsightsOpen(false)}>
+            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <h3>Library & Insights</h3>
+                <button type="button" className="modal-close-btn" onClick={() => setInsightsOpen(false)}>✕</button>
+              </div>
+              <div style={{ display: "flex", flexDirection: "column", gap: 12, fontSize: 13 }}>
+                <div className="insights-metric-card">
+                  <b style={{ color: "var(--navy-dark)" }}>Total Documents:</b> {docs.length}
+                </div>
+                <div className="insights-metric-card">
+                  <b style={{ color: "var(--navy-dark)" }}>Total Indexed Pages:</b> {docs.reduce((acc, d) => acc + d.page_count, 0)}
+                </div>
+                <div className="insights-metric-card">
+                  <b style={{ color: "var(--navy-dark)" }}>Total Search Passages (Chunks):</b> {docs.reduce((acc, d) => acc + d.chunk_count, 0)}
+                </div>
+                <div className="insights-metric-card">
+                  <b style={{ color: "var(--navy-dark)" }}>Conversations:</b> {conversations.length}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* MODAL: SETTINGS */}
+        {settingsOpen && (
+          <div className="modal-overlay" onClick={() => setSettingsOpen(false)}>
+            <div className="modal-box modal-box-large" onClick={(e) => e.stopPropagation()}>
+              <div className="modal-header">
+                <div>
+                  <h3 style={{ margin: 0 }}>Settings</h3>
+                  <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "3px 0 0" }}>
+                    Manage account security, password, appearance, AI search tuning, and data privacy.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="modal-close-btn"
+                  onClick={() => setSettingsOpen(false)}
+                >
+                  ✕
+                </button>
+              </div>
+
+              {/* TABS */}
+              <div className="settings-tabs">
+                <button
+                  type="button"
+                  className={"settings-tab-btn " + (settingsTab === "security" ? "settings-tab-btn-active" : "")}
+                  onClick={() => setSettingsTab("security")}
+                >
+                  <span>🔒</span> Security
+                </button>
+                <button
+                  type="button"
+                  className={"settings-tab-btn " + (settingsTab === "profile" ? "settings-tab-btn-active" : "")}
+                  onClick={() => setSettingsTab("profile")}
+                >
+                  <span>👤</span> Profile & Account
+                </button>
+                <button
+                  type="button"
+                  className={"settings-tab-btn " + (settingsTab === "appearance" ? "settings-tab-btn-active" : "")}
+                  onClick={() => setSettingsTab("appearance")}
+                >
+                  <span>🎨</span> Theme
+                </button>
+                <button
+                  type="button"
+                  className={"settings-tab-btn " + (settingsTab === "rag" ? "settings-tab-btn-active" : "")}
+                  onClick={() => setSettingsTab("rag")}
+                >
+                  <span>⚡</span> AI Retrieval
+                </button>
+                <button
+                  type="button"
+                  className={"settings-tab-btn " + (settingsTab === "data" ? "settings-tab-btn-active" : "")}
+                  onClick={() => setSettingsTab("data")}
+                >
+                  <span>🛡️</span> Data & Privacy
+                </button>
+              </div>
+
+              {/* TAB 1: SECURITY & PASSWORD */}
+              {settingsTab === "security" && (
+                <div>
+                  <div className="settings-card">
+                    <div className="settings-card-title">Change Password</div>
+                    <div className="settings-card-desc">
+                      Verify your current password to set a new secure password (minimum 8 characters).
+                    </div>
+
+                    {passwordSuccess && (
+                      <div className="settings-msg-success">
+                        <span>✓</span> {passwordSuccess}
+                      </div>
+                    )}
+                    {passwordError && (
+                      <div className="settings-msg-error">
+                        <span>!</span> {passwordError}
+                      </div>
+                    )}
+
+                    <form onSubmit={handlePasswordChange}>
+                      <div className="settings-field">
+                        <label className="settings-label">Current Password</label>
+                        <div className="settings-input-wrap">
+                          <input
+                            type={showPasswords ? "text" : "password"}
+                            className="settings-input"
+                            style={{ paddingRight: 40 }}
+                            placeholder="Enter your current password"
+                            value={currentPassword}
+                            onChange={(e) => setCurrentPassword(e.target.value)}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="settings-toggle-eye"
+                            onClick={() => setShowPasswords(!showPasswords)}
+                            aria-label={showPasswords ? "Hide password" : "Show password"}
+                            title={showPasswords ? "Hide password" : "Show password"}
+                            tabIndex={-1}
+                          >
+                            {showPasswords ? (
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                                <line x1="1" y1="1" x2="23" y2="23" />
+                              </svg>
+                            ) : (
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="settings-field">
+                        <label className="settings-label">New Password (minimum 8 characters)</label>
+                        <div className="settings-input-wrap">
+                          <input
+                            type={showPasswords ? "text" : "password"}
+                            className="settings-input"
+                            style={{ paddingRight: 40 }}
+                            placeholder="Enter new strong password"
+                            value={newPassword}
+                            onChange={(e) => setNewPassword(e.target.value)}
+                            required
+                            minLength={8}
+                          />
+                          <button
+                            type="button"
+                            className="settings-toggle-eye"
+                            onClick={() => setShowPasswords(!showPasswords)}
+                            aria-label={showPasswords ? "Hide password" : "Show password"}
+                            title={showPasswords ? "Hide password" : "Show password"}
+                            tabIndex={-1}
+                          >
+                            {showPasswords ? (
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                                <line x1="1" y1="1" x2="23" y2="23" />
+                              </svg>
+                            ) : (
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                        </div>
+                        {newPassword && (
+                          <div style={{ fontSize: 11, color: newPassword.length >= 8 ? "#10b981" : "#f59e0b", marginTop: 4 }}>
+                            {newPassword.length >= 8 ? "✓ Good password length" : `Need ${8 - newPassword.length} more characters`}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="settings-field">
+                        <label className="settings-label">Confirm New Password</label>
+                        <div className="settings-input-wrap">
+                          <input
+                            type={showPasswords ? "text" : "password"}
+                            className="settings-input"
+                            style={{ paddingRight: 40 }}
+                            placeholder="Re-enter new password"
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            required
+                          />
+                          <button
+                            type="button"
+                            className="settings-toggle-eye"
+                            onClick={() => setShowPasswords(!showPasswords)}
+                            aria-label={showPasswords ? "Hide password" : "Show password"}
+                            title={showPasswords ? "Hide password" : "Show password"}
+                            tabIndex={-1}
+                          >
+                            {showPasswords ? (
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                                <line x1="1" y1="1" x2="23" y2="23" />
+                              </svg>
+                            ) : (
+                              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                                <circle cx="12" cy="12" r="3" />
+                              </svg>
+                            )}
+                          </button>
+                        </div>
+                        {confirmPassword && newPassword !== confirmPassword && (
+                          <div style={{ fontSize: 11, color: "#ef4444", marginTop: 4 }}>
+                            ! Passwords do not match.
+                          </div>
+                        )}
+                      </div>
+
+                      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                        <button
+                          type="submit"
+                          className="settings-btn-save"
+                          disabled={passwordLoading || !currentPassword || newPassword.length < 8 || newPassword !== confirmPassword}
+                        >
+                          {passwordLoading ? "Updating..." : "Update Password"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="settings-card" style={{ borderLeft: "4px solid #f59e0b" }}>
+                    <div className="settings-card-title">Active Sessions & Sign Out</div>
+                    <div className="settings-card-desc">
+                      If you logged in from another device or browser, you can revoke all active sessions immediately.
+                    </div>
+                    <button
+                      type="button"
+                      className="settings-btn-danger"
+                      onClick={handleLogoutAll}
+                    >
+                      <span>🚪</span> Sign Out of All Sessions
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: PROFILE & ACCOUNT */}
+              {settingsTab === "profile" && (
+                <div>
+                  <div className="settings-card">
+                    <div className="settings-card-title">Personal Information</div>
+                    <div className="settings-card-desc">
+                      Update your preferred display name. This will appear throughout your conversations and document workspace.
+                    </div>
+
+                    {profileSuccess && (
+                      <div className="settings-msg-success">
+                        <span>✓</span> {profileSuccess}
+                      </div>
+                    )}
+                    {profileError && (
+                      <div className="settings-msg-error">
+                        <span>!</span> {profileError}
+                      </div>
+                    )}
+
+                    <form onSubmit={handleProfileSave}>
+                      <div className="settings-field">
+                        <label className="settings-label">Display Name</label>
+                        <input
+                          type="text"
+                          className="settings-input"
+                          value={profileName}
+                          onChange={(e) => setProfileName(e.target.value)}
+                          placeholder="Your display name"
+                          maxLength={60}
+                          required
+                        />
+                      </div>
+
+                      <div className="settings-field">
+                        <label className="settings-label">Email Address (Registered)</label>
+                        <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                          <input
+                            type="email"
+                            className="settings-input"
+                            value={user?.email || ""}
+                            disabled
+                            title="Registered email address is permanently bound to this account."
+                          />
+                          <span className="settings-verified-badge">
+                            ✓ Verified
+                          </span>
+                        </div>
+                      </div>
+
+                      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 16 }}>
+                        <button
+                          type="submit"
+                          className="settings-btn-save"
+                          disabled={profileLoading || !profileName.trim() || profileName === user?.display_name}
+                        >
+                          {profileLoading ? "Saving..." : "Save Changes"}
+                        </button>
+                      </div>
+                    </form>
+                  </div>
+
+                  <div className="settings-card">
+                    <div className="settings-card-title">Workspace Details</div>
+                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, fontSize: 12.5, color: "var(--text-secondary)" }}>
+                      <div><b>Workspace Plan:</b> Local Pro (Unlimited)</div>
+                      <div><b>Account ID:</b> <code style={{ fontSize: 11 }}>{user?.id?.slice(0, 8)}...</code></div>
+                      <div><b>Member Since:</b> {user?.created_at ? new Date(user.created_at).toLocaleDateString() : "Active"}</div>
+                      <div><b>Security Mode:</b> Single-Tenant SQLite Isolation</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB: APPEARANCE & THEME */}
+              {settingsTab === "appearance" && (
+                <div>
+                  <div className="settings-card">
+                    <div className="settings-card-title">Theme Preference</div>
+                    <div className="settings-card-desc">
+                      Select your preferred interface appearance. Switch between warm paper Light Mode and midnight Dark Mode anytime.
+                    </div>
+
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
+                      <div
+                        onClick={() => toggleTheme("light")}
+                        style={{
+                          padding: "18px 16px",
+                          borderRadius: "14px",
+                          border: theme === "light" ? "2px solid #0c2340" : "1px solid var(--border-subtle)",
+                          background: theme === "light" ? "rgba(12, 35, 64, 0.05)" : "transparent",
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10,
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                          <span style={{ fontSize: 26 }}>☀️</span>
+                          {theme === "light" && (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#0c2340", background: "#e2e8f0", padding: "2px 8px", borderRadius: 9999 }}>Active</span>
+                          )}
+                        </div>
+                        <div>
+                          <strong style={{ fontSize: 14, display: "block", color: "var(--navy-dark)" }}>Light Mode</strong>
+                          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 0", lineHeight: 1.4 }}>
+                            Warm cream paper aesthetic with crisp navy typography and high legibility.
+                          </p>
+                        </div>
+                      </div>
+
+                      <div
+                        onClick={() => toggleTheme("dark")}
+                        style={{
+                          padding: "18px 16px",
+                          borderRadius: "14px",
+                          border: theme === "dark" ? "2px solid #3b82f6" : "1px solid var(--border-subtle)",
+                          background: theme === "dark" ? "rgba(59, 130, 246, 0.12)" : "transparent",
+                          cursor: "pointer",
+                          display: "flex",
+                          flexDirection: "column",
+                          gap: 10,
+                          transition: "all 0.15s ease",
+                        }}
+                      >
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                          <span style={{ fontSize: 26 }}>🌙</span>
+                          {theme === "dark" && (
+                            <span style={{ fontSize: 11, fontWeight: 700, color: "#60a5fa", background: "#1e3a5f", padding: "2px 8px", borderRadius: 9999 }}>Active</span>
+                          )}
+                        </div>
+                        <div>
+                          <strong style={{ fontSize: 14, display: "block", color: "var(--navy-dark)" }}>Dark Mode</strong>
+                          <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 0", lineHeight: 1.4 }}>
+                            Deep obsidian slate palette designed for low-glare night sessions and focus.
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="settings-card">
+                    <div className="settings-card-title">Quick Toggle Tip</div>
+                    <p style={{ fontSize: 12.5, color: "var(--text-secondary)", margin: 0, lineHeight: 1.6 }}>
+                      You can also quickly toggle Dark Mode anytime using the Sun/Moon button located at the top-right navbar next to the notification bell.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: AI RETRIEVAL (RAG) */}
+              {settingsTab === "rag" && (
+                <div>
+                  <div className="settings-card">
+                    <div className="settings-card-title">Search & Retrieval Tuning</div>
+                    <div className="settings-card-desc">
+                      Customize document search sensitivity and the number of passages retrieved per query. Changes apply immediately.
+                    </div>
+
+                    <div className="settings-field">
+                      <label className="settings-label">
+                        Search Passages Retrieved (Top-K): <b>{topK} passages</b>
+                      </label>
+                      <select
+                        className="settings-select"
+                        value={topK}
+                        onChange={(e) => handleTopKChange(parseInt(e.target.value, 10))}
+                      >
+                        <option value={2}>2 passages (Fastest, concise answers)</option>
+                        <option value={4}>4 passages (Balanced - Recommended)</option>
+                        <option value={6}>6 passages (Comprehensive deep search)</option>
+                        <option value={8}>8 passages (Maximum context window)</option>
+                      </select>
+                      <small style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
+                        Higher passage counts provide broader cross-page context for comprehensive answers.
+                      </small>
+                    </div>
+
+                    <div className="settings-field" style={{ marginTop: 14 }}>
+                      <label className="settings-label">
+                        Minimum Relevance Score: <b>{minScore}</b>
+                      </label>
+                      <select
+                        className="settings-select"
+                        value={minScore}
+                        onChange={(e) => handleMinScoreChange(parseFloat(e.target.value))}
+                      >
+                        <option value={0.25}>0.25 (Lenient - retrieves broader context)</option>
+                        <option value={0.35}>0.35 (Balanced - Recommended threshold)</option>
+                        <option value={0.50}>0.50 (Strict - only high similarity matches)</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="settings-card">
+                    <div className="settings-card-title">Local AI Infrastructure</div>
+                    <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span>LLM Inference:</span>
+                        <b style={{ color: "var(--navy-dark)" }}>Ollama ({ollama ? "Online" : "Checking..."})</b>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span>LLM Model:</span>
+                        <b>llama3:latest</b>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span>Embedding Model:</span>
+                        <b>BAAI/bge-small-en-v1.5 (Local HuggingFace)</b>
+                      </div>
+                      <div style={{ display: "flex", justifyContent: "space-between" }}>
+                        <span>Data Transit:</span>
+                        <span style={{ color: "#059669", fontWeight: 700 }}>● 100% Localhost Only</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 4: DATA & PRIVACY */}
+              {settingsTab === "data" && (
+                <div>
+                  <div className="settings-card">
+                    <div className="settings-card-title">Clear Workspace Data</div>
+                    <div className="settings-card-desc">
+                      Permanently reset your conversation history or uploaded documents.
+                    </div>
+
+                    <div style={{ display: "flex", flexDirection: "column", gap: 14 }}>
+                      <div className="settings-action-row">
+                        <div>
+                          <b style={{ fontSize: 13, color: "var(--navy-dark)" }}>Clear Chat History</b>
+                          <p style={{ margin: "2px 0 0", fontSize: 11.5, color: "var(--text-muted)" }}>
+                            Delete all conversations ({conversations.length}). Uploaded documents will be kept safe.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className="settings-btn-danger"
+                          onClick={handleClearAllConversations}
+                          disabled={!conversations.length}
+                        >
+                          Clear Chats
+                        </button>
+                      </div>
+
+                      <div className="settings-action-row">
+                        <div>
+                          <b style={{ fontSize: 13, color: "var(--navy-dark)" }}>Clear Document Library</b>
+                          <p style={{ margin: "2px 0 0", fontSize: 11.5, color: "var(--text-muted)" }}>
+                            Permanently remove all indexed files ({docs.length}) and their vector embeddings from the database.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          className="settings-btn-danger"
+                          onClick={handleClearAllDocuments}
+                          disabled={!docs.length}
+                        >
+                          Clear Library
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="settings-card settings-card-guarantee">
+                    <div className="settings-card-title settings-card-guarantee-title">🛡️ Privacy & Confidentiality Guarantee</div>
+                    <p className="settings-card-guarantee-desc">
+                      FindexFlow operates under a strict zero cloud leakage policy. Your documents, text embeddings, and chat queries are processed entirely on your local machine. No data is ever transmitted to external servers.
+                    </p>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );
 }
-
-

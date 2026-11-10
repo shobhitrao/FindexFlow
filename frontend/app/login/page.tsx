@@ -1,0 +1,734 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+
+const API = (
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
+).replace(/\/$/, "");
+
+export default function LoginPage() {
+  const [mode, setMode] = useState<"login" | "register" | "forgot">("login");
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedTheme = localStorage.getItem("findexflow_theme");
+      if (savedTheme === "dark" || savedTheme === "light") {
+        setTheme(savedTheme);
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
+        setTheme("dark");
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    }
+  }, []);
+
+  function toggleTheme() {
+    const nextTheme = theme === "light" ? "dark" : "light";
+    setTheme(nextTheme);
+    if (typeof window !== "undefined") {
+      localStorage.setItem("findexflow_theme", nextTheme);
+      document.documentElement.setAttribute("data-theme", nextTheme);
+    }
+  }
+
+  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    setNotice("");
+    setLoading(true);
+
+    if (mode === "forgot") {
+      if (password.length < 8) {
+        setError("New password must be at least 8 characters long.");
+        setLoading(false);
+        return;
+      }
+      if (password !== confirmPassword) {
+        setError("Passwords do not match. Please verify both fields.");
+        setLoading(false);
+        return;
+      }
+
+      try {
+        const response = await fetch(API + "/api/auth/reset-password", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ email, new_password: password }),
+        });
+
+        const data = await response.json().catch(() => ({}));
+
+        if (!response.ok) {
+          throw new Error(
+            typeof data.detail === "string"
+              ? data.detail
+              : "Failed to reset password. Please try again."
+          );
+        }
+
+        setNotice("✓ Password successfully reset! Please sign in with your new password.");
+        setMode("login");
+        setPassword("");
+        setConfirmPassword("");
+      } catch (err) {
+        setError(
+          err instanceof Error
+            ? err.message
+            : "Unable to connect to server. Please check your network or try again."
+        );
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
+    try {
+      const endpoint =
+        mode === "login"
+          ? "/api/auth/login"
+          : "/api/auth/register";
+
+      const body =
+        mode === "login"
+          ? { email, password }
+          : { email, password, display_name: name };
+
+      const response = await fetch(API + endpoint, {
+        method: "POST",
+        credentials: "include",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(body),
+        cache: "no-store",
+      });
+
+      const data = await response.json().catch(() => ({}));
+
+      if (!response.ok) {
+        throw new Error(
+          typeof data.detail === "string"
+            ? data.detail
+            : "Authentication failed. Please try again."
+        );
+      }
+
+      window.location.replace("/");
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to connect to server. Please check your network or try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const isDark = theme === "dark";
+
+  return (
+    <main
+      style={{
+        ...styles.page,
+        background: isDark ? "#0b111e" : "#fbf9f4",
+        color: isDark ? "#f3f6fa" : "#0d2137",
+      }}
+    >
+      <div style={styles.topRightThemeToggle}>
+        <button
+          type="button"
+          onClick={toggleTheme}
+          style={{
+            ...styles.themeBtn,
+            background: isDark ? "#131d2e" : "#ffffff",
+            borderColor: isDark ? "#24344d" : "#e8e5dc",
+            color: isDark ? "#94a3b8" : "#576472",
+          }}
+          title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+          aria-label="Toggle theme"
+        >
+          {isDark ? (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="5" />
+              <line x1="12" y1="1" x2="12" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="23" />
+              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+              <line x1="1" y1="12" x2="3" y2="12" />
+              <line x1="21" y1="12" x2="23" y2="12" />
+              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+            </svg>
+          ) : (
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+            </svg>
+          )}
+        </button>
+      </div>
+
+      <section
+        style={{
+          ...styles.card,
+          background: isDark ? "#131d2e" : "#ffffff",
+          borderColor: isDark ? "#24344d" : "#e8e5dc",
+          boxShadow: isDark
+            ? "0 20px 60px rgba(0, 0, 0, 0.6)"
+            : "0 18px 60px rgba(13, 33, 55, 0.08)",
+        }}
+      >
+        <div style={styles.logo}>
+          <img
+            src="/logo.png"
+            alt="FindexFlow"
+            style={{ width: "32px", height: "32px", objectFit: "contain" }}
+          />
+        </div>
+
+        <h1 style={{ ...styles.brand, color: isDark ? "#f3f6fa" : "#0d2137" }}>FindexFlow</h1>
+        <p style={{ ...styles.subtitle, color: isDark ? "#94a3b8" : "#64748b" }}>
+          Your documents. Your knowledge. One workspace.
+        </p>
+
+        {mode !== "forgot" ? (
+          <div style={{ ...styles.tabs, background: isDark ? "#101826" : "#f4f2ed" }}>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("login");
+                setError("");
+                setNotice("");
+              }}
+              style={{
+                ...styles.tab,
+                color: isDark ? "#94a3b8" : "#64748b",
+                ...(mode === "login"
+                  ? {
+                      background: isDark ? "#1f2f47" : "#ffffff",
+                      color: isDark ? "#f3f6fa" : "#0d2137",
+                      boxShadow: isDark ? "0 2px 8px rgba(0,0,0,0.3)" : "0 2px 6px rgba(0,0,0,0.06)",
+                    }
+                  : {}),
+              }}
+            >
+              Sign in
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setMode("register");
+                setError("");
+                setNotice("");
+              }}
+              style={{
+                ...styles.tab,
+                color: isDark ? "#94a3b8" : "#64748b",
+                ...(mode === "register"
+                  ? {
+                      background: isDark ? "#1f2f47" : "#ffffff",
+                      color: isDark ? "#f3f6fa" : "#0d2137",
+                      boxShadow: isDark ? "0 2px 8px rgba(0,0,0,0.3)" : "0 2px 6px rgba(0,0,0,0.06)",
+                    }
+                  : {}),
+              }}
+            >
+              Create account
+            </button>
+          </div>
+        ) : (
+          <div style={{ marginBottom: "20px" }}>
+            <button
+              type="button"
+              onClick={() => {
+                setMode("login");
+                setError("");
+                setNotice("");
+              }}
+              style={{
+                background: "transparent",
+                border: "none",
+                color: "#3b82f6",
+                fontSize: "13px",
+                fontWeight: 600,
+                cursor: "pointer",
+                display: "inline-flex",
+                alignItems: "center",
+                gap: "6px",
+                padding: 0,
+              }}
+            >
+              ← Back to Sign in
+            </button>
+          </div>
+        )}
+
+        <h2 style={{ ...styles.heading, color: isDark ? "#f3f6fa" : "#0d2137" }}>
+          {mode === "login"
+            ? "Welcome back"
+            : mode === "register"
+            ? "Create your account"
+            : "Reset your password"}
+        </h2>
+
+        <p style={{ ...styles.description, color: isDark ? "#94a3b8" : "#64748b" }}>
+          {mode === "login"
+            ? "Sign in to access your private document workspace."
+            : mode === "register"
+            ? "Register to start your personal document workspace."
+            : "Enter your registered email to set a new password."}
+        </p>
+
+        <form onSubmit={handleSubmit} style={styles.form}>
+          {notice && (
+            <div
+              role="status"
+              style={{
+                ...styles.error,
+                background: isDark ? "#064e3b" : "#ecfdf5",
+                borderColor: isDark ? "#059669" : "#a7f3d0",
+                color: isDark ? "#a7f3d0" : "#065f46",
+                fontWeight: 600,
+              }}
+            >
+              {notice}
+            </div>
+          )}
+
+          {mode === "register" && (
+            <label style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+              Full name
+              <input
+                style={{
+                  ...styles.input,
+                  background: isDark ? "#172235" : "#fff",
+                  color: isDark ? "#f1f5f9" : "#0d2137",
+                  borderColor: isDark ? "#283a54" : "#e2e8f0",
+                }}
+                type="text"
+                placeholder="Your name"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                minLength={1}
+                maxLength={80}
+                autoComplete="name"
+                required
+              />
+            </label>
+          )}
+
+          <label style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+            Email address
+            <input
+              style={{
+                ...styles.input,
+                background: isDark ? "#172235" : "#fff",
+                color: isDark ? "#f1f5f9" : "#0d2137",
+                borderColor: isDark ? "#283a54" : "#e2e8f0",
+              }}
+              type="email"
+              placeholder="you@example.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              autoComplete="email"
+              required
+            />
+          </label>
+
+          <div style={{ display: "grid", gap: "8px" }}>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
+              <span style={{ fontSize: "13px", fontWeight: 600, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+                {mode === "forgot" ? "New password" : "Password"}
+              </span>
+              {mode === "login" && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMode("forgot");
+                    setError("");
+                    setNotice("");
+                  }}
+                  style={{
+                    background: "transparent",
+                    border: "none",
+                    color: "#3b82f6",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    padding: 0,
+                    transition: "color 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.color = "#60a5fa";
+                    e.currentTarget.style.textDecoration = "underline";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.color = "#3b82f6";
+                    e.currentTarget.style.textDecoration = "none";
+                  }}
+                >
+                  Forgot password?
+                </button>
+              )}
+            </div>
+
+            <div style={{ position: "relative", width: "100%" }}>
+              <input
+                style={{
+                  ...styles.input,
+                  background: isDark ? "#172235" : "#fff",
+                  color: isDark ? "#f1f5f9" : "#0d2137",
+                  borderColor: isDark ? "#283a54" : "#e2e8f0",
+                  paddingRight: "44px",
+                }}
+                type={showPassword ? "text" : "password"}
+                placeholder={mode === "forgot" ? "New password (min. 8 characters)" : "At least 8 characters"}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                minLength={8}
+                maxLength={128}
+                autoComplete={
+                  mode === "login" ? "current-password" : "new-password"
+                }
+                required
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? "Hide password" : "Show password"}
+                title={showPassword ? "Hide password" : "Show password"}
+                tabIndex={-1}
+                style={{
+                  position: "absolute",
+                  right: "8px",
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  background: showPassword ? "rgba(37, 99, 235, 0.12)" : "transparent",
+                  border: "none",
+                  padding: "6px",
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  color: showPassword
+                    ? (isDark ? "#60a5fa" : "#2563eb")
+                    : (isDark ? "#94a3b8" : "#475569"),
+                  borderRadius: "6px",
+                  transition: "all 0.15s ease",
+                }}
+                onMouseEnter={(e) => {
+                  e.currentTarget.style.color = isDark ? "#60a5fa" : "#2563eb";
+                  e.currentTarget.style.background = "rgba(37, 99, 235, 0.16)";
+                }}
+                onMouseLeave={(e) => {
+                  e.currentTarget.style.color = showPassword
+                    ? (isDark ? "#60a5fa" : "#2563eb")
+                    : (isDark ? "#94a3b8" : "#475569");
+                  e.currentTarget.style.background = showPassword ? "rgba(37, 99, 235, 0.12)" : "transparent";
+                }}
+              >
+                {showPassword ? (
+                  <svg
+                    width="19"
+                    height="19"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                    <line x1="1" y1="1" x2="23" y2="23" />
+                  </svg>
+                ) : (
+                  <svg
+                    width="19"
+                    height="19"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                    <circle cx="12" cy="12" r="3" />
+                  </svg>
+                )}
+              </button>
+            </div>
+          </div>
+
+          {mode === "forgot" && (
+            <label style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+              Confirm new password
+              <div style={{ position: "relative", width: "100%" }}>
+                <input
+                  style={{
+                    ...styles.input,
+                    background: isDark ? "#172235" : "#fff",
+                    color: isDark ? "#f1f5f9" : "#0d2137",
+                    borderColor: isDark ? "#283a54" : "#e2e8f0",
+                    paddingRight: "44px",
+                  }}
+                  type={showConfirmPassword ? "text" : "password"}
+                  placeholder="Re-enter new password"
+                  value={confirmPassword}
+                  onChange={(e) => setConfirmPassword(e.target.value)}
+                  minLength={8}
+                  maxLength={128}
+                  autoComplete="new-password"
+                  required
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowConfirmPassword((prev) => !prev)}
+                  aria-label={showConfirmPassword ? "Hide password" : "Show password"}
+                  title={showConfirmPassword ? "Hide password" : "Show password"}
+                  tabIndex={-1}
+                  style={{
+                    position: "absolute",
+                    right: "8px",
+                    top: "50%",
+                    transform: "translateY(-50%)",
+                    background: showConfirmPassword ? "rgba(37, 99, 235, 0.12)" : "transparent",
+                    border: "none",
+                    padding: "6px",
+                    cursor: "pointer",
+                    display: "flex",
+                    alignItems: "center",
+                    justifyContent: "center",
+                    color: showConfirmPassword
+                      ? (isDark ? "#60a5fa" : "#2563eb")
+                      : (isDark ? "#94a3b8" : "#475569"),
+                    borderRadius: "6px",
+                    transition: "all 0.15s ease",
+                  }}
+                  onMouseEnter={(e) => {
+                    e.currentTarget.style.color = isDark ? "#60a5fa" : "#2563eb";
+                    e.currentTarget.style.background = "rgba(37, 99, 235, 0.16)";
+                  }}
+                  onMouseLeave={(e) => {
+                    e.currentTarget.style.color = showConfirmPassword
+                      ? (isDark ? "#60a5fa" : "#2563eb")
+                      : (isDark ? "#94a3b8" : "#475569");
+                    e.currentTarget.style.background = showConfirmPassword ? "rgba(37, 99, 235, 0.12)" : "transparent";
+                  }}
+                >
+                  {showConfirmPassword ? (
+                    <svg
+                      width="19"
+                      height="19"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24" />
+                      <line x1="1" y1="1" x2="23" y2="23" />
+                    </svg>
+                  ) : (
+                    <svg
+                      width="19"
+                      height="19"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+                      <circle cx="12" cy="12" r="3" />
+                    </svg>
+                  )}
+                </button>
+              </div>
+            </label>
+          )}
+
+          {error && (
+            <div role="alert" style={{
+              ...styles.error,
+              background: isDark ? "#381515" : "#fef2f2",
+              borderColor: isDark ? "#5c2020" : "#fecaca",
+              color: isDark ? "#f87171" : "#dc2626",
+            }}>
+              {error}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            disabled={loading}
+            style={{
+              ...styles.submit,
+              background: isDark ? "#2563eb" : "#0c2340",
+              opacity: loading ? 0.65 : 1,
+            }}
+          >
+            {loading
+              ? "Please wait..."
+              : mode === "login"
+                ? "Sign in"
+                : mode === "register"
+                ? "Create account"
+                : "Reset Password"}
+          </button>
+        </form>
+
+        <p style={{ ...styles.footer, color: isDark ? "#64748b" : "#92979c" }}>
+          Your account and documents are private to you.
+        </p>
+      </section>
+    </main>
+  );
+}
+
+const styles: Record<string, React.CSSProperties> = {
+  page: {
+    minHeight: "100vh",
+    display: "grid",
+    placeItems: "center",
+    padding: "24px",
+    position: "relative",
+    fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
+    transition: "background-color 0.2s ease, color 0.2s ease",
+  },
+  topRightThemeToggle: {
+    position: "absolute",
+    top: "20px",
+    right: "24px",
+  },
+  themeBtn: {
+    width: "40px",
+    height: "40px",
+    borderRadius: "50%",
+    border: "1px solid",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    cursor: "pointer",
+    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
+    transition: "all 0.15s ease",
+  },
+  card: {
+    width: "100%",
+    maxWidth: "430px",
+    padding: "38px",
+    border: "1px solid",
+    borderRadius: "20px",
+    transition: "background-color 0.2s ease, border-color 0.2s ease",
+  },
+  logo: {
+    width: "52px",
+    height: "52px",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    borderRadius: "14px",
+    background: "#ffffff",
+    border: "1.5px solid rgba(13, 33, 55, 0.12)",
+    marginBottom: "16px",
+    boxShadow: "0 4px 14px rgba(13, 33, 55, 0.08)",
+    padding: "6px",
+  },
+  brand: {
+    fontSize: "26px",
+    fontWeight: "800",
+    margin: "0",
+    letterSpacing: "-0.6px",
+  },
+  subtitle: {
+    fontSize: "13px",
+    marginTop: "7px",
+    marginBottom: "28px",
+  },
+  tabs: {
+    display: "flex",
+    padding: "4px",
+    borderRadius: "10px",
+    marginBottom: "28px",
+  },
+  tab: {
+    flex: 1,
+    padding: "11px",
+    border: "none",
+    borderRadius: "8px",
+    background: "transparent",
+    cursor: "pointer",
+    fontWeight: 600,
+    fontSize: "13px",
+    transition: "all 0.15s ease",
+  },
+  heading: {
+    fontSize: "22px",
+    fontWeight: "700",
+    margin: "0 0 7px",
+  },
+  description: {
+    fontSize: "13px",
+    lineHeight: 1.6,
+    marginBottom: "25px",
+  },
+  form: {
+    display: "grid",
+    gap: "17px",
+  },
+  label: {
+    display: "grid",
+    gap: "8px",
+    fontSize: "13px",
+    fontWeight: 600,
+  },
+  input: {
+    width: "100%",
+    boxSizing: "border-box",
+    padding: "13px 14px",
+    border: "1px solid",
+    borderRadius: "10px",
+    outline: "none",
+    fontSize: "14px",
+    transition: "border-color 0.15s, background-color 0.15s",
+  },
+  error: {
+    padding: "11px 13px",
+    border: "1px solid",
+    borderRadius: "8px",
+    fontSize: "13px",
+  },
+  submit: {
+    padding: "14px",
+    border: "none",
+    borderRadius: "10px",
+    color: "#ffffff",
+    fontSize: "14px",
+    fontWeight: 700,
+    cursor: "pointer",
+    marginTop: "3px",
+    boxShadow: "0 4px 12px rgba(12, 35, 64, 0.2)",
+    transition: "opacity 0.15s, transform 0.15s",
+  },
+  footer: {
+    textAlign: "center",
+    fontSize: "11px",
+    marginTop: "25px",
+  },
+};
