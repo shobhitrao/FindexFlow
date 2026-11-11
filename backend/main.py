@@ -74,8 +74,8 @@ logger = logging.getLogger("findexflow")
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 SESSION_COOKIE_NAME = "findexflow_session"
-SESSION_DAYS = 7
-SESSION_MAX_AGE = SESSION_DAYS * 24 * 60 * 60
+SESSION_HOURS = int(os.getenv("SESSION_HOURS", "24"))
+SESSION_MAX_AGE = SESSION_HOURS * 60 * 60
 
 COOKIE_SECURE = (
     os.getenv("COOKIE_SECURE", "false").strip().lower()
@@ -312,7 +312,7 @@ async def register(
         token, _ = await run_in_threadpool(
             create_session,
             user["id"],
-            SESSION_DAYS,
+            SESSION_HOURS,
         )
 
     except ValueError as exc:
@@ -365,7 +365,7 @@ async def login(
         token, _ = await run_in_threadpool(
             create_session,
             user["id"],
-            SESSION_DAYS,
+            SESSION_HOURS,
         )
 
     except Exception as exc:

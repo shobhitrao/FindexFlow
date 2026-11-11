@@ -431,17 +431,24 @@ def authenticate_user(email: str, password: str) -> dict | None:
 
 def create_session(
     user_id: str,
-    days: int = 7,
+    hours: int = 24,
+    days: int | None = None,
 ) -> tuple[str, dict]:
-    """Create a random session token; store only its hash."""
-    if not 1 <= days <= 30:
-        raise ValueError("Session duration must be between 1 and 30 days.")
+    """Create a random session token; store only its hash (default: 24 hours)."""
+    if days is not None:
+        if not 1 <= days <= 30:
+            raise ValueError("Session duration must be between 1 and 30 days.")
+        duration = timedelta(days=days)
+    else:
+        if not 1 <= hours <= 720:
+            raise ValueError("Session duration must be between 1 and 720 hours.")
+        duration = timedelta(hours=hours)
 
     token = secrets.token_urlsafe(48)
     session_id = str(uuid.uuid4())
 
     now = datetime.now(timezone.utc)
-    expires_at = (now + timedelta(days=days)).isoformat(
+    expires_at = (now + duration).isoformat(
         timespec="seconds"
     )
 
