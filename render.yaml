@@ -2,11 +2,13 @@ services:
   - type: web
     name: findexflow-backend
     runtime: python
-    buildCommand: "pip install --upgrade pip && pip install torch --index-url https://download.pytorch.org/whl/cpu && pip install -r requirements.txt"
+    buildCommand: "pip install --upgrade pip && pip install -r requirements.txt"
     startCommand: "uvicorn backend.main:app --host 0.0.0.0 --port $PORT"
     envVars:
       - key: PYTHON_VERSION
         value: 3.12.8
+      - key: EMBEDDING_MODEL
+        value: "all-MiniLM-L6-v2"
       - key: OMP_NUM_THREADS
         value: "1"
       - key: TORCH_NUM_THREADS
