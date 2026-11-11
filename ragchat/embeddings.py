@@ -2,22 +2,32 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 
-@lru_cache(maxsize=2)
+@lru_cache(maxsize=1)
 def load_embedding_model(
     model_name: str,
 ) -> SentenceTransformer:
-    """Load and cache the sentence-transformer model."""
+    """Load and cache the sentence-transformer model lazily with constrained threads."""
 
     model_name = model_name.strip()
 
     if not model_name:
         raise ValueError("Embedding model name cannot be empty.")
 
+    try:
+        import torch
+        torch.set_num_threads(1)
+    except Exception:
+        pass
+
+    from sentence_transformers import SentenceTransformer
     return SentenceTransformer(model_name)
 
 

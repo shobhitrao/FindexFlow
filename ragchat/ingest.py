@@ -4,9 +4,12 @@ from __future__ import annotations
 import uuid
 from hashlib import sha256
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 import numpy as np
-from sentence_transformers import SentenceTransformer
+
+if TYPE_CHECKING:
+    from sentence_transformers import SentenceTransformer
 
 from .config import EMBEDDING_MODEL_NAME
 from .chunker import chunk_pages

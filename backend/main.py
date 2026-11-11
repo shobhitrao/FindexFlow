@@ -7,6 +7,14 @@ import os
 import re
 import time
 
+# Constrain threadpools to keep memory footprint under 512MB for cloud free tiers
+os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+os.environ.setdefault("TORCH_NUM_THREADS", "1")
+
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
