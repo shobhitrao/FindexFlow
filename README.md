@@ -1,6 +1,12 @@
 # FindexFlow ✦ Document Intelligence Workspace
 
-> **Private, Local-First AI Knowledge Engine.** Upload your PDFs, Word documents (.docx), text files, and markdown notes. Get instant, reliable answers grounded in your documents with exact page citations and zero cloud data leakage.
+> **Private, Hybrid AI Knowledge Engine.** Upload your PDFs, Word documents (.docx), text files, and markdown notes. Get instant, reliable answers grounded in your documents with exact page citations and zero cloud data leakage.
+
+[![Live Demo](https://img.shields.io/badge/Demo-Live%20on%20Vercel-success?style=for-the-badge&logo=vercel)](https://findex-flow.vercel.app/)
+[![API Status](https://img.shields.io/badge/API-Render%20Cloud-informational?style=for-the-badge&logo=render)](https://findexflow.onrender.com/api/health)
+
+🌐 **Live Website**: [https://findex-flow.vercel.app/](https://findex-flow.vercel.app/)  
+⚡ **Cloud API**: [https://findexflow.onrender.com/](https://findexflow.onrender.com/)
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Next.js](https://img.shields.io/badge/Next.js-16.4.3-black)](https://nextjs.org/)
