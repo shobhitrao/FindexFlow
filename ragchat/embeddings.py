@@ -28,14 +28,14 @@ def load_embedding_model(
         pass
 
     from sentence_transformers import SentenceTransformer
-    return SentenceTransformer(model_name)
+    return SentenceTransformer(model_name, device="cpu")
 
 
 def encode_passages(
     model: SentenceTransformer,
     passages: list[str],
 ) -> np.ndarray:
-    """Encode document passages using the E5 passage prefix."""
+    """Encode document passages."""
 
     if not passages:
         return np.empty(
@@ -43,14 +43,17 @@ def encode_passages(
             dtype=np.float32,
         )
 
+    model_id = str(getattr(model, "model_name_or_path", "")).lower()
+    is_e5 = "e5" in model_id
+
     prefixed = [
-        f"passage: {text.strip()}"
+        f"passage: {text.strip()}" if is_e5 else text.strip()
         for text in passages
     ]
 
     vectors = model.encode(
         prefixed,
-        batch_size=16,
+        batch_size=8,
         show_progress_bar=False,
         normalize_embeddings=True,
         convert_to_numpy=True,
@@ -82,8 +85,12 @@ def encode_query(
     if not question:
         raise ValueError("Question cannot be empty.")
 
+    model_id = str(getattr(model, "model_name_or_path", "")).lower()
+    is_e5 = "e5" in model_id
+    query_text = f"query: {question}" if is_e5 else question
+
     vector = model.encode(
-        f"query: {question}",
+        query_text,
         show_progress_bar=False,
         normalize_embeddings=True,
         convert_to_numpy=True,

@@ -16,7 +16,7 @@ DATABASE_PATH = DATA_DIR / "rag_chatbot.sqlite3"
 
 EMBEDDING_MODEL_NAME = os.getenv(
     "EMBEDDING_MODEL",
-    "intfloat/multilingual-e5-small",
+    "all-MiniLM-L6-v2" if (os.getenv("RENDER") or os.getenv("PORT")) else "intfloat/multilingual-e5-small",
 ).strip()
 
 OLLAMA_BASE_URL = os.getenv(
