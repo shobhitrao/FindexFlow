@@ -12,7 +12,7 @@ services:
       - key: TORCH_NUM_THREADS
         value: "1"
       - key: FRONTEND_ORIGIN
-        value: "http://localhost:3000,https://findexflow.vercel.app"
+        value: "http://localhost:3000,https://findex-flow.vercel.app,https://findexflow.vercel.app"
       - key: COOKIE_SECURE
         value: "true"
       - key: COOKIE_SAMESITE
