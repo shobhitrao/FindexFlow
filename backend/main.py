@@ -108,6 +108,8 @@ frontend_origins = {
 ALLOWED_ORIGINS = frontend_origins | {
     "http://localhost:3000",
     "http://127.0.0.1:3000",
+    "https://findexflow.vercel.app",
+    "https://findex-flow.vercel.app",
 }
 
 
@@ -198,16 +200,10 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
-    allow_methods=[
-        "GET",
-        "POST",
-        "PATCH",
-        "DELETE",
-    ],
-    allow_headers=[
-        "Content-Type",
-    ],
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 
@@ -223,7 +219,13 @@ async def protect_session_requests(request: Request, call_next):
     ):
         origin = request.headers.get("origin")
 
-        if not origin or origin.rstrip("/") not in ALLOWED_ORIGINS:
+        is_allowed = False
+        if origin:
+            clean_origin = origin.rstrip("/")
+            if clean_origin in ALLOWED_ORIGINS or clean_origin.endswith(".vercel.app"):
+                is_allowed = True
+
+        if not is_allowed:
             return Response(
                 content='{"detail":"Invalid request origin."}',
                 status_code=403,
