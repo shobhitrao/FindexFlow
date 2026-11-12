@@ -40,7 +40,7 @@ from ragchat.config import (
     OLLAMA_MODEL_NAME,
 )
 from ragchat.embeddings import load_embedding_model
-from ragchat.generator import check_ollama, generate_answer, generate_answer_stream
+from ragchat.generator import check_ollama, generate_answer, generate_answer_stream, strip_trailing_references
 from ragchat.ingest import index_document
 from ragchat.retrieval import retrieve
 from ragchat.storage import (
@@ -1386,7 +1386,7 @@ async def chat_stream(
                 accumulated.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
 
-            full_answer = "".join(accumulated).strip()
+            full_answer = strip_trailing_references("".join(accumulated)).strip()
 
             # Save assistant message in DB
             if request.conversation_id and full_answer:

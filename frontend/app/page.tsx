@@ -323,6 +323,21 @@ function FormattedMessage({ content }: { content: string }) {
       continue;
     }
 
+    // 3.5. Suppress redundant trailing References/Sources list (already shown in Sources drawer)
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === "reference:" ||
+      lower === "references:" ||
+      lower === "sources:" ||
+      lower === "bibliography:" ||
+      lower === "## references" ||
+      lower === "### references" ||
+      lower === "## sources" ||
+      lower === "### sources"
+    ) {
+      break;
+    }
+
     // 4. Badges (Document-Based Answer / General Knowledge / Supplementary Knowledge)
     if (
       trimmed.startsWith("**Document-Based Answer**") ||
@@ -420,16 +435,39 @@ function FormattedMessage({ content }: { content: string }) {
       continue;
     }
 
-    // 7. Numbered lists (1. , 2. )
-    const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+    // 7. Numbered lists (1. , 2. ) or bare numbers followed by item on next line
+    const numMatch = trimmed.match(/^(\d+)\.\s*(.*)/);
     if (numMatch) {
+      if (numMatch[2]) {
+        elements.push(
+          <div key={`num-${i}`} className="formatted-numbered">
+            <span className="num-badge">{numMatch[1]}</span>
+            <div className="bullet-content">{renderInlineFormatting(numMatch[2])}</div>
+          </div>
+        );
+      } else if (i + 1 < lines.length && lines[i + 1].trim()) {
+        elements.push(
+          <div key={`num-${i}`} className="formatted-numbered">
+            <span className="num-badge">{numMatch[1]}</span>
+            <div className="bullet-content">{renderInlineFormatting(lines[i + 1].trim())}</div>
+          </div>
+        );
+        i += 2;
+        continue;
+      }
+      i++;
+      continue;
+    }
+
+    const bareNumMatch = trimmed.match(/^(\d+)$/);
+    if (bareNumMatch && i + 1 < lines.length && lines[i + 1].trim()) {
       elements.push(
         <div key={`num-${i}`} className="formatted-numbered">
-          <span className="num-badge">{numMatch[1]}</span>
-          <div className="bullet-content">{renderInlineFormatting(numMatch[2])}</div>
+          <span className="num-badge">{bareNumMatch[1]}</span>
+          <div className="bullet-content">{renderInlineFormatting(lines[i + 1].trim())}</div>
         </div>
       );
-      i++;
+      i += 2;
       continue;
     }
 
