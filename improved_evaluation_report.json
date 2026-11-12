@@ -1,0 +1,261 @@
+{
+  "total_queries": 12,
+  "retrieval_relevance_rate": 1.0,
+  "context_completeness_rate": 1.0,
+  "answer_correctness_rate": 0.9090909090909091,
+  "average_answer_completeness": 0.8611111111111112,
+  "citation_accuracy_rate": 1.0,
+  "hallucination_rate": 0.0,
+  "no_answer_accuracy": 1.0,
+  "duplicate_section_rate": 0.0,
+  "average_latency_sec": 65.09513021666862,
+  "results": [
+    {
+      "id": "Q01_FACTUAL",
+      "category": "1. Direct factual questions",
+      "question": "What is Himanshu Patkar's total frontend experience according to his resume?",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "Himanshu_Patkar_Resume_FullStack.pdf P1 (score=0.224)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P1 (score=0.123)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P3 (score=0.084)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P4 (score=0.178)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 56.007343600009335,
+      "answer_preview": "Based on the information provided in the resume document [1], Himanshu Patkar's total frontend experience is 4+ years, with expertise in Angular, React.js, Next.js, Redux, NgRx, and RxJS. He has experience with Angular, "
+    },
+    {
+      "id": "Q02_DEFINITION",
+      "category": "2. Definition-based questions",
+      "question": "What is SQL according to the Complete SQL Notes?",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P1 (score=0.240)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P19 (score=0.189)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P2 (score=0.156)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P16 (score=0.161)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 0.6666666666666666,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 57.562431400001515,
+      "answer_preview": "SQL (Structured Query Language) is the standard language used to communicate with relational databases. It allows users to create tables, insert data, read data, update data, delete data, and control relationships betwee"
+    },
+    {
+      "id": "Q03_DETAILED_EXPLANATION",
+      "category": "3. Detailed explanatory questions",
+      "question": "Explain CRUD operations and what each letter stands for with its corresponding SQL command from the notes.",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P3 (score=0.154)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P1 (score=0.153)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P19 (score=0.185)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P2 (score=0.189)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 43.18391769999289,
+      "answer_preview": "CRUD operations are fundamental operations in database management, standing for Create, Read, Update, and Delete. Here is a breakdown of each operation along with its corresponding SQL command:  - **Create**: Insert data"
+    },
+    {
+      "id": "Q04_CODE_EXAMPLE",
+      "category": "4. Questions requiring SQL/code examples",
+      "question": "Give the exact SQL syntax for creating the employees table and how to truncate it.",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P9 (score=0.238)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P4 (score=0.167)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P5 (score=0.209)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P2 (score=0.155)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 51.892662300000666,
+      "answer_preview": "To create the employees table and truncate it, you can use the following SQL syntax based on the provided sources:  ### Creating the Employees Table ```sql CREATE TABLE employees (     emp_id INT PRIMARY KEY,     name TE"
+    },
+    {
+      "id": "Q05_MULTI_PART",
+      "category": "5. Multi-part questions",
+      "question": "What are the common aggregate functions listed in SQL notes, and what does the WHERE clause do?",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P7 (score=0.179)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P17 (score=0.143)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P15 (score=0.183)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P19 (score=0.088)"
+      ],
+      "retrieval_relevance": 0.5,
+      "context_completeness": 0.8333333333333334,
+      "answer_completeness": 0.3333333333333333,
+      "answer_correctness": false,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 38.168634200003,
+      "answer_preview": "The common aggregate functions listed in SQL notes are COUNT(). In SQL, the WHERE clause is used to filter rows based on specified conditions. For example, in the query provided in Source [1], the WHERE clause is used to"
+    },
+    {
+      "id": "Q06_COMPARISON",
+      "category": "6. Comparison questions",
+      "question": "What is the difference between MySQL and PostgreSQL functions for null handling, string concatenation, and auto-increment according to the notes?",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P16 (score=0.300)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P2 (score=0.267)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P17 (score=0.191)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P1 (score=0.198)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 0.6666666666666666,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 58.53692420000152,
+      "answer_preview": "According to the notes provided, the differences between MySQL and PostgreSQL functions for null handling, string concatenation, and auto-increment are as follows:  1. **Null Handling**:    - **MySQL**: MySQL uses `IFNUL"
+    },
+    {
+      "id": "Q07_MULTI_PAGE",
+      "category": "7. Questions requiring information from multiple pages",
+      "question": "Explain the differences between TRUNCATE, DROP, and DELETE and when CASCADE is used.",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P10 (score=0.192)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P4 (score=0.166)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P5 (score=0.168)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P1 (score=0.227)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 90.43548559999908,
+      "answer_preview": "To explain the differences between TRUNCATE, DROP, and DELETE, and when CASCADE is used, let's refer to the relevant excerpts from the provided documents.  **TRUNCATE, DROP, and DELETE:** - **TRUNCATE**: This SQL stateme"
+    },
+    {
+      "id": "Q08_MULTI_DOC",
+      "category": "8. Questions requiring information from multiple documents",
+      "question": "What database and backend technologies or skills are mentioned in Himanshu Patkar's resume compared to the SQL notes?",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "Himanshu_Patkar_Resume_FullStack.pdf P1 (score=0.102)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P2 (score=0.096)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P18 (score=0.110)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P17 (score=0.130)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 82.4267749999999,
+      "answer_preview": "In Himanshu Patkar's resume, the database and backend technologies mentioned are Node.js, Express.js, MongoDB, and Firebase. The resume also highlights proficiency in RESTful APIs, JWT authentication, Socket.IO, and WebS"
+    },
+    {
+      "id": "Q09_SECTION_SPECIFIC",
+      "category": "9. Questions about a specific phase, section or page",
+      "question": "What topics are covered in Section 2 (Q11-Q20) of the GenAI interview questions guide?",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "GenAI_Interview_Questions_Top_50_2026.pdf P1 (score=0.236)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P3 (score=0.200)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P2 (score=0.218)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P4 (score=0.163)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 100.06325430001016,
+      "answer_preview": "Section 2 of the GenAI interview questions guide covers topics related to Real-world RAG Implementation, Retrieval Optimization, and Vector Databases. Specifically, it includes questions on the complete RAG architecture,"
+    },
+    {
+      "id": "Q10_OUT_OF_DOMAIN",
+      "category": "10. Questions whose answers are NOT present in the documents",
+      "question": "What is the step-by-step recipe for baking French macarons with buttercream filling?",
+      "sources_count": 0,
+      "sources_retrieved": [],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 92.31348969999817,
+      "answer_preview": "I could not find the answer in the uploaded documents.  To bake French macarons with a buttercream filling, you will need the following ingredients and equipment:  Ingredients: - 150 grams of granulated sugar - 150 grams"
+    },
+    {
+      "id": "Q11_AMBIGUOUS",
+      "category": "11. Ambiguous questions",
+      "question": "Explain sampling and its parameters.",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "GenAI_Interview_Questions_Top_50_2026.pdf P1 (score=0.147)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P2 (score=0.202)",
+        "GenAI_Interview_Questions_Top_50_2026.pdf P4 (score=0.137)",
+        "Himanshu_Patkar_Resume_FullStack.pdf P1 (score=0.120)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 1.0,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 78.15677760000108,
+      "answer_preview": "Sampling is a technique used in natural language processing (NLP) and machine learning to randomly select a subset of data from a larger dataset for analysis or training. The parameters that influence sampling include th"
+    },
+    {
+      "id": "Q12_FOLLOWUP",
+      "category": "12. Follow-up questions requiring conversation context",
+      "question": "Give an example of using the second one from the notes.",
+      "sources_count": 4,
+      "sources_retrieved": [
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P7 (score=0.272)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P6 (score=0.193)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P5 (score=0.158)",
+        "SQL_Complete_Notes_CodeHelp_PostgreSQL.pdf P11 (score=0.173)"
+      ],
+      "retrieval_relevance": 1.0,
+      "context_completeness": 1.0,
+      "answer_completeness": 0.6666666666666666,
+      "answer_correctness": true,
+      "citation_accurate": true,
+      "has_hallucination": false,
+      "has_duplication": false,
+      "latency": 32.39386700000614,
+      "answer_preview": "The second wildcard operator used in SQL pattern matching with LIKE is the underscore ( _ ), which matches exactly one single character. For example, the SQL statement `SELECT * FROM employees WHERE name LIKE '_a%'` woul"
+    }
+  ]
+}

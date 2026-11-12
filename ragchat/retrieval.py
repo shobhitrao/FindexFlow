@@ -18,8 +18,8 @@ from .storage import get_all_chunks
 logger = logging.getLogger("rag_chatbot")
 
 
-# Reciprocal Rank Fusion constant.
-RRF_K = 60
+# Reciprocal Rank Fusion constant calibrated for focused corpora.
+RRF_K = 20
 
 # Relative contribution of semantic and keyword rankings.
 SEMANTIC_WEIGHT = 0.5
@@ -29,17 +29,33 @@ BM25_WEIGHT = 0.5
 BM25_K1 = 1.5
 BM25_B = 0.75
 
+_BM25_STOP_WORDS = {
+    "a", "about", "above", "after", "again", "against", "all", "am", "an", "and", "any", "are",
+    "as", "at", "be", "because", "been", "before", "being", "below", "between", "both", "but", "by",
+    "could", "did", "do", "does", "doing", "down", "during", "each", "few", "for", "from", "further",
+    "had", "has", "have", "having", "he", "her", "here", "him", "his", "how", "i", "if", "in", "into",
+    "is", "it", "its", "me", "more", "most", "my", "no", "nor", "not", "of", "off", "on", "once", "only",
+    "or", "other", "ought", "our", "out", "over", "own", "same", "she", "should", "so", "some", "such",
+    "than", "that", "the", "their", "theirs", "them", "then", "there", "these", "they", "this", "those",
+    "through", "to", "too", "under", "until", "up", "very", "was", "we", "were", "what", "when", "where",
+    "which", "while", "who", "whom", "why", "with", "would", "you", "your"
+}
 
-def _tokenize(text: str) -> list[str]:
-    """Tokenize text while preserving technical terms."""
+
+def _tokenize(text: str, filter_stops: bool = True) -> list[str]:
+    """Tokenize text while preserving technical terms and filtering stop words."""
 
     if not isinstance(text, str):
         return []
 
-    return re.findall(
+    tokens = re.findall(
         r"[a-zA-Z0-9_+#.-]+",
         text.lower(),
     )
+    if filter_stops:
+        filtered = [t for t in tokens if t not in _BM25_STOP_WORDS]
+        return filtered if filtered else tokens
+    return tokens
 
 
 def _bm25_scores(
@@ -272,76 +288,12 @@ def retrieve(
     semantic_scores = matrix @ query_vector
 
     # --------------------------------------------------------
-    # Explicit PHASE filtering
+    # Candidate documents & BM25 keyword search
     # --------------------------------------------------------
 
-    phase_match = re.search(
-        r"\bphase\s*[-:]?\s*(\d+)\b",
-        question,
-        re.IGNORECASE,
-    )
-
-    candidate_indices = np.arange(
-        len(valid_rows),
-        dtype=int,
-    )
-
-    if phase_match:
-
-        requested_phase = int(phase_match.group(1))
-
-        phase_pattern = re.compile(
-            rf"\bphase\s*[-:]?\s*{requested_phase}\b",
-            re.IGNORECASE,
-        )
-
-        matching_indices = [
-            index
-            for index, row in enumerate(valid_rows)
-            if phase_pattern.search(row["text"])
-        ]
-
-        if not matching_indices:
-
-            logger.info(
-                "PHASE %d: no matching chunks found.",
-                requested_phase,
-            )
-
-            return []
-
-        candidate_indices = np.asarray(
-            matching_indices,
-            dtype=int,
-        )
-
-        logger.info(
-            "PHASE %d: %d matching chunks found.",
-            requested_phase,
-            len(matching_indices),
-        )
-
-    # --------------------------------------------------------
-    # Candidate documents
-    # --------------------------------------------------------
-
-    candidate_rows = [
-        valid_rows[int(index)]
-        for index in candidate_indices
-    ]
-
-    candidate_texts = [
-        row["text"]
-        for row in candidate_rows
-    ]
-
-    candidate_semantic_scores = semantic_scores[
-        candidate_indices
-    ]
-
-    # --------------------------------------------------------
-    # BM25 keyword search
-    # --------------------------------------------------------
+    candidate_rows = valid_rows
+    candidate_texts = [row["text"] for row in candidate_rows]
+    candidate_semantic_scores = semantic_scores
 
     keyword_scores = _bm25_scores(
         question,
@@ -362,9 +314,28 @@ def retrieve(
         kind="stable",
     )
 
-    selected_positions = ranked_positions[
-        :max(1, int(top_k))
-    ]
+    # Multi-page and multi-document diversity selection
+    # Ensures questions requiring cross-page / cross-doc evidence are not starved
+    target_count = max(1, int(top_k))
+    selected_positions: list[int] = []
+    seen_page_keys: set[tuple[str, int]] = set()
+
+    for pos in ranked_positions:
+        if len(selected_positions) >= target_count:
+            break
+        row = candidate_rows[int(pos)]
+        key = (row["filename"], int(row["page_number"]))
+        if key not in seen_page_keys:
+            seen_page_keys.add(key)
+            selected_positions.append(int(pos))
+
+    # Fill remaining slots with next highest ranking chunks if diversity pass didn't fill all
+    if len(selected_positions) < target_count:
+        for pos in ranked_positions:
+            if len(selected_positions) >= target_count:
+                break
+            if int(pos) not in selected_positions:
+                selected_positions.append(int(pos))
 
     # --------------------------------------------------------
     # Prepare results

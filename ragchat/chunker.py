@@ -25,17 +25,27 @@ def _split_text(text: str, tokenizer=None) -> list[str]:
         )
 
     if tokenizer is None or not hasattr(tokenizer, "encode"):
-        words = text.split()
-        if not words:
+        import re
+        tokens = re.findall(r"\S+|\n+", text)
+        if not tokens:
             return []
         chunks: list[str] = []
         start = 0
-        while start < len(words):
-            end = min(start + CHUNK_TOKEN_LIMIT, len(words))
-            chunk = " ".join(words[start:end]).strip()
+        while start < len(tokens):
+            end = min(start + CHUNK_TOKEN_LIMIT, len(tokens))
+            chunk_tokens = tokens[start:end]
+            chunk_parts: list[str] = []
+            for t in chunk_tokens:
+                if "\n" in t:
+                    chunk_parts.append(t)
+                else:
+                    if chunk_parts and not chunk_parts[-1].endswith(("\n", " ")):
+                        chunk_parts.append(" ")
+                    chunk_parts.append(t)
+            chunk = "".join(chunk_parts).strip()
             if chunk:
                 chunks.append(chunk)
-            if end >= len(words):
+            if end >= len(tokens):
                 break
             start = end - CHUNK_OVERLAP_TOKENS
         return chunks

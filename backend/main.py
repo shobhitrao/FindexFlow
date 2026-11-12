@@ -1004,10 +1004,19 @@ async def chat(
         )
 
     # --------------------------------------------------------
-    # Save user message
+    # Conversational context and message tracking
     # --------------------------------------------------------
 
+    conversation_history: list[dict] = []
     if request.conversation_id:
+        conv_data = await run_in_threadpool(
+            get_conversation,
+            request.conversation_id,
+            user_id=user_id,
+        )
+        if conv_data and conv_data.get("messages"):
+            conversation_history = list(conv_data["messages"])
+
         await run_in_threadpool(
             add_message,
             request.conversation_id,
@@ -1015,6 +1024,24 @@ async def chat(
             question,
             user_id=user_id,
         )
+
+    # Conversational query reformulation for follow-up questions
+    retrieval_query = question
+    followup_patterns = [
+        r"\b(it|this|that|these|those|the second one|the first one|the last one|the other one)\b",
+        r"\b(explain that|what about|how about|give an example|another one|more details)\b",
+        r"\b(what does that mean|why is that|show me that)\b",
+    ]
+    is_followup = any(re.search(pat, question, re.IGNORECASE) for pat in followup_patterns) or len(question.split()) <= 4
+    if is_followup and conversation_history:
+        prev_user_queries = [
+            m.get("content", "")
+            for m in conversation_history
+            if m.get("role") == "user"
+        ]
+        if prev_user_queries:
+            last_query = prev_user_queries[-1].strip()
+            retrieval_query = f"{last_query} {question}"
 
     try:
         # ----------------------------------------------------
@@ -1043,7 +1070,7 @@ async def chat(
 
         candidates = await run_in_threadpool(
             retrieve,
-            question,
+            retrieval_query,
             model=embedding_model,
             top_k=request.top_k,
             user_id=user_id,
@@ -1059,7 +1086,7 @@ async def chat(
         )
 
         # ----------------------------------------------------
-        # Apply similarity threshold
+        # Apply similarity threshold & out-of-domain detection
         # ----------------------------------------------------
 
         effective_min_score = min(request.minimum_score, 0.15)
@@ -1067,34 +1094,14 @@ async def chat(
             item
             for item in candidates
             if item.get("bm25_score", 0.0) > 0.0
+            or item.get("fused_score", 0.0) >= 0.02
             or item["score"] >= effective_min_score
         ]
 
-        # ----------------------------------------------------
-        # Explicit PHASE filtering
-        # ----------------------------------------------------
-
-        phase_match = re.search(
-            r"\bphase\s*[-:]?\s*(\d+)\b",
-            question,
-            re.IGNORECASE,
-        )
-
-        if phase_match:
-            requested_phase = int(
-                phase_match.group(1)
-            )
-
-            phase_pattern = re.compile(
-                rf"\bphase\s*[-:]?\s*{requested_phase}\b",
-                re.IGNORECASE,
-            )
-
-            sources = [
-                item
-                for item in sources
-                if phase_pattern.search(item["text"])
-            ]
+        # If candidates have zero keyword match and low semantic score, treat as out-of-domain
+        if sources and all(s.get("bm25_score", 0.0) == 0.0 and s.get("score", 0.0) < 0.20 for s in sources):
+            logger.info("Candidates below out-of-domain confidence floor. Treating as no relevant sources.")
+            sources = []
 
         # ----------------------------------------------------
         # Log selected sources
@@ -1124,7 +1131,7 @@ async def chat(
 
         if not sources:
             logger.info(
-                "No relevant PDF sources found. "
+                "No relevant document sources found. "
                 "Generating answer using general knowledge."
             )
 
@@ -1142,6 +1149,7 @@ async def chat(
             sources=sources,
             base_url=OLLAMA_BASE_URL,
             model_name=OLLAMA_MODEL_NAME,
+            history=conversation_history,
         )
 
         generation_time = time.perf_counter() - generation_started
@@ -1286,8 +1294,17 @@ async def chat_stream(
             ),
         )
 
-    # 3. Save user message immediately
+    # 3. Conversational context and message tracking
+    conversation_history: list[dict] = []
     if request.conversation_id:
+        conv_data = await run_in_threadpool(
+            get_conversation,
+            request.conversation_id,
+            user_id=user_id,
+        )
+        if conv_data and conv_data.get("messages"):
+            conversation_history = list(conv_data["messages"])
+
         await run_in_threadpool(
             add_message,
             request.conversation_id,
@@ -1295,6 +1312,24 @@ async def chat_stream(
             question,
             user_id=user_id,
         )
+
+    # Conversational query reformulation for follow-up questions
+    retrieval_query = question
+    followup_patterns = [
+        r"\b(it|this|that|these|those|the second one|the first one|the last one|the other one)\b",
+        r"\b(explain that|what about|how about|give an example|another one|more details)\b",
+        r"\b(what does that mean|why is that|show me that)\b",
+    ]
+    is_followup = any(re.search(pat, question, re.IGNORECASE) for pat in followup_patterns) or len(question.split()) <= 4
+    if is_followup and conversation_history:
+        prev_user_queries = [
+            m.get("content", "")
+            for m in conversation_history
+            if m.get("role") == "user"
+        ]
+        if prev_user_queries:
+            last_query = prev_user_queries[-1].strip()
+            retrieval_query = f"{last_query} {question}"
 
     # 4. Load embedding model and retrieve sources
     embedding_model = await run_in_threadpool(
@@ -1304,7 +1339,7 @@ async def chat_stream(
 
     candidates = await run_in_threadpool(
         retrieve,
-        question,
+        retrieval_query,
         model=embedding_model,
         top_k=request.top_k,
         user_id=user_id,
@@ -1316,25 +1351,14 @@ async def chat_stream(
         item
         for item in candidates
         if item.get("bm25_score", 0.0) > 0.0
+        or item.get("fused_score", 0.0) >= 0.02
         or item["score"] >= effective_min_score
     ]
 
-    phase_match = re.search(
-        r"\bphase\s*[-:]?\s*(\d+)\b",
-        question,
-        re.IGNORECASE,
-    )
-    if phase_match:
-        requested_phase = int(phase_match.group(1))
-        phase_pattern = re.compile(
-            rf"\bphase\s*[-:]?\s*{requested_phase}\b",
-            re.IGNORECASE,
-        )
-        sources = [
-            item
-            for item in sources
-            if phase_pattern.search(item["text"])
-        ]
+    # Filter out spurious candidates when no semantic and no keyword match exists
+    if sources and all(s.get("bm25_score", 0.0) == 0.0 and s.get("score", 0.0) < 0.20 for s in sources):
+        logger.info("Candidates below out-of-domain confidence floor. Treating as no relevant sources.")
+        sources = []
 
     clean_sources = [
         {
@@ -1357,6 +1381,7 @@ async def chat_stream(
                 sources=clean_sources,
                 base_url=OLLAMA_BASE_URL,
                 model_name=OLLAMA_MODEL_NAME,
+                history=conversation_history,
             ):
                 accumulated.append(token)
                 yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"

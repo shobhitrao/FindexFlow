@@ -16,13 +16,34 @@ if TYPE_CHECKING:
 logger = logging.getLogger("rag_chatbot")
 
 
+_STOP_WORDS = {
+    "a", "about", "above", "after", "again", "against", "all", "am", "an", "and", "any", "are",
+    "aren't", "as", "at", "be", "because", "been", "before", "being", "below", "between", "both",
+    "but", "by", "can't", "cannot", "could", "couldn't", "did", "didn't", "do", "does", "doesn't",
+    "doing", "don't", "down", "during", "each", "few", "for", "from", "further", "had", "hadn't",
+    "has", "hasn't", "have", "haven't", "having", "he", "he'd", "he'll", "he's", "her", "here",
+    "here's", "hers", "herself", "him", "himself", "his", "how", "how's", "i", "i'd", "i'll", "i'm",
+    "i've", "if", "in", "into", "is", "isn't", "it", "it's", "its", "itself", "let's", "me", "more",
+    "most", "mustn't", "my", "myself", "no", "nor", "not", "of", "off", "on", "once", "only", "or",
+    "other", "ought", "our", "ours", "ourselves", "out", "over", "own", "same", "shan't", "she",
+    "she'd", "she'll", "she's", "should", "shouldn't", "so", "some", "such", "than", "that", "that's",
+    "the", "their", "theirs", "them", "themselves", "then", "there", "there's", "these", "they",
+    "they'd", "they'll", "they're", "they've", "this", "those", "through", "to", "too", "under",
+    "until", "up", "very", "was", "wasn't", "we", "we'd", "we'll", "we're", "we've", "were", "weren't",
+    "what", "what's", "when", "when's", "where", "where's", "which", "while", "who", "who's", "whom",
+    "why", "why's", "with", "won't", "would", "wouldn't", "you", "you'd", "you'll", "you're", "you've",
+    "your", "yours", "yourself", "yourselves"
+}
+
+
 class LightweightTokenizer:
-    """Zero-dependency whitespace and punctuation tokenizer compatible with chunker."""
+    """Whitespace and structure-aware tokenizer compatible with chunker."""
 
     def encode(self, text: str, add_special_tokens: bool = False) -> list[str]:
         if not isinstance(text, str) or not text.strip():
             return []
-        return re.findall(r"\S+", text)
+        # Match words, punctuation, and explicit newline boundaries
+        return re.findall(r"\S+|\n+", text)
 
     def decode(
         self,
@@ -32,7 +53,18 @@ class LightweightTokenizer:
     ) -> str:
         if not tokens:
             return ""
-        return " ".join(str(t) for t in tokens if str(t).strip())
+        result: list[str] = []
+        for t in tokens:
+            st = str(t)
+            if not st:
+                continue
+            if "\n" in st:
+                result.append(st)
+            else:
+                if result and not result[-1].endswith(("\n", " ")):
+                    result.append(" ")
+                result.append(st)
+        return "".join(result).strip()
 
 
 class LightweightEmbeddingModel:
@@ -64,15 +96,18 @@ class LightweightEmbeddingModel:
             vec[0] = 1.0
             return vec
 
-        # 1. Word unigrams
+        # 1. Word unigrams with stop-word calibration
         for w in words:
+            is_stop = w in _STOP_WORDS
+            weight = 0.15 if is_stop else 2.5
+
             h = hashlib.md5(w.encode("utf-8")).digest()
             idx = int.from_bytes(h[:4], "little") % self.dim
             sign = 1.0 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.0
-            vec[idx] += sign * 2.0
+            vec[idx] += sign * weight
 
-            # 2. Subwords / char n-grams (3 to 4)
-            if len(w) >= 3:
+            # 2. Subwords / char n-grams (3 to 4) - only for content words
+            if not is_stop and len(w) >= 3:
                 for n in (3, 4):
                     for i in range(len(w) - n + 1):
                         sub = w[i : i + n]
@@ -81,13 +116,16 @@ class LightweightEmbeddingModel:
                         s_sign = 1.0 if (int.from_bytes(hs[4:8], "little") % 2 == 0) else -1.0
                         vec[s_idx] += s_sign * 0.4
 
-        # 3. Word bigrams
+        # 3. Word bigrams (skip pure stop-word pairs)
         for i in range(len(words) - 1):
-            bg = f"{words[i]}_{words[i + 1]}"
+            w1, w2 = words[i], words[i + 1]
+            if w1 in _STOP_WORDS and w2 in _STOP_WORDS:
+                continue
+            bg = f"{w1}_{w2}"
             h = hashlib.md5(bg.encode("utf-8")).digest()
             idx = int.from_bytes(h[:4], "little") % self.dim
             sign = 1.0 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.0
-            vec[idx] += sign * 1.5
+            vec[idx] += sign * 1.8
 
         # Sublinear scaling to prevent runaway frequent term saturation
         signs = np.sign(vec)
