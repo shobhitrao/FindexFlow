@@ -22,7 +22,7 @@ services:
       - key: COOKIE_SAMESITE
         value: "none"
       - key: CLOUD_LLM_MODEL
-        value: "llama-3.1-8b-instant"
+        value: "openai/gpt-oss-20b"
       - key: GROQ_API_KEY
         sync: false
 

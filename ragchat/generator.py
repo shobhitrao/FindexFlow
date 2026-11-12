@@ -208,18 +208,25 @@ def _resolve_cloud_model(auth_key: str, is_groq: bool) -> str:
     if not is_groq:
         return configured or "gpt-4o-mini"
 
-    # Strictly allowed, verified general-purpose Groq chat models
-    ALLOWED_CHAT_MODELS = [
-        "llama-3.3-70b-versatile",
+    # Known deprecated, non-chat, or restricted models on Groq
+    DEPRECATED_OR_RESTRICTED = {
         "llama-3.1-8b-instant",
         "llama-3.1-70b-versatile",
         "llama3-70b-8192",
         "llama3-8b-8192",
+    }
+
+    # Tested active Groq production chat models in priority order
+    GROQ_PRIORITY_MODELS = [
+        "openai/gpt-oss-20b",
+        "llama-3.3-70b-versatile",
+        "qwen/qwen3.8-27b",
+        "openai/gpt-oss-120b",
         "mixtral-8x7b-32768",
         "gemma2-9b-it",
     ]
 
-    default_groq = "llama-3.1-8b-instant"
+    default_groq = "openai/gpt-oss-20b"
 
     try:
         resp = requests.get(
@@ -235,19 +242,47 @@ def _resolve_cloud_model(auth_key: str, is_groq: bool) -> str:
                 if isinstance(m, dict) and m.get("id")
             }
 
-            # If user configured a valid allowed chat model, use it
-            if configured and configured in active_ids and configured in ALLOWED_CHAT_MODELS:
+            # Filter out non-chat models (audio, tts, speech, moderation, embeddings, guards)
+            chat_active = {
+                mid
+                for mid in active_ids
+                if not any(
+                    ex in mid.lower()
+                    for ex in [
+                        "whisper",
+                        "orpheus",
+                        "prompt-guard",
+                        "embed",
+                        "tts",
+                        "audio",
+                        "safeguard",
+                        "vision",
+                    ]
+                )
+                and mid not in DEPRECATED_OR_RESTRICTED
+            }
+
+            # If user configured a valid allowed chat model that is not deprecated, use it
+            if configured and configured in chat_active and configured not in DEPRECATED_OR_RESTRICTED:
                 return configured
 
             # Fallback list of tested Groq chat models in priority order
-            for candidate in ALLOWED_CHAT_MODELS:
-                if candidate in active_ids:
+            for candidate in GROQ_PRIORITY_MODELS:
+                if candidate in chat_active:
                     logger.info("Auto-selected active Groq model: %s", candidate)
                     return candidate
+
+            # Pick any model from chat_active with known chat architectures
+            for mid in sorted(chat_active):
+                if any(arch in mid.lower() for arch in ["gpt-oss", "qwen", "llama", "mixtral", "gemma"]):
+                    logger.info("Selected available chat model from Groq catalog: %s", mid)
+                    return mid
 
     except Exception as exc:
         logger.warning("Could not auto-detect Groq models: %s", exc)
 
+    if configured and configured not in DEPRECATED_OR_RESTRICTED:
+        return configured
     return default_groq
 
 
@@ -318,34 +353,50 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
         "stream": True,
     }
 
-    resp = requests.post(
-        api_url,
-        headers=headers,
-        json=payload,
-        stream=True,
-        timeout=timeout,
-    )
-    # Automatic fallback if model fails (400 terms required, 404 not found, 422, etc.)
-    if resp.status_code != 200 and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
-        logger.warning(
-            "Model %s returned HTTP %d on Groq (%s). Retrying with llama-3.1-8b-instant...",
-            cloud_model,
-            resp.status_code,
-            resp.text[:120],
-        )
-        payload["model"] = "llama-3.1-8b-instant"
-        resp = requests.post(
-            api_url,
-            headers=headers,
-            json=payload,
-            stream=True,
-            timeout=timeout,
-        )
+    # Candidate models to try in sequence if primary fails
+    models_to_try = [cloud_model]
+    if groq_api_key:
+        for alt in [
+            "openai/gpt-oss-20b",
+            "llama-3.3-70b-versatile",
+            "qwen/qwen3.8-27b",
+            "openai/gpt-oss-120b",
+        ]:
+            if alt not in models_to_try:
+                models_to_try.append(alt)
 
-    if resp.status_code != 200:
-        error_detail = resp.text[:300]
-        logger.error("Cloud LLM streaming HTTP %d: %s", resp.status_code, error_detail)
-        raise RuntimeError(f"Cloud LLM error (HTTP {resp.status_code}): {error_detail}")
+    resp = None
+    last_error = ""
+    for candidate in models_to_try:
+        payload["model"] = candidate
+        try:
+            resp = requests.post(
+                api_url,
+                headers=headers,
+                json=payload,
+                stream=True,
+                timeout=timeout,
+            )
+            if resp.status_code == 200:
+                logger.info("Successfully connected streaming with model: %s", candidate)
+                break
+            last_error = f"HTTP {resp.status_code}: {resp.text[:250]}"
+            logger.warning(
+                "Model %s failed on cloud provider (%s). Trying next candidate...",
+                candidate,
+                last_error,
+            )
+        except Exception as exc:
+            last_error = str(exc)
+            logger.warning(
+                "Request with model %s encountered exception (%s). Trying next candidate...",
+                candidate,
+                last_error,
+            )
+
+    if resp is None or resp.status_code != 200:
+        logger.error("All cloud LLM candidates failed. Last error: %s", last_error)
+        raise RuntimeError(f"Cloud LLM error: {last_error}")
 
     resp.raise_for_status()
 
@@ -400,32 +451,48 @@ def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
         "stream": False,
     }
 
-    resp = requests.post(
-        api_url,
-        headers=headers,
-        json=payload,
-        timeout=timeout,
-    )
-    # Automatic fallback if model fails (400 terms required, 404 not found, 422, etc.)
-    if resp.status_code != 200 and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
-        logger.warning(
-            "Model %s returned HTTP %d on Groq (%s). Retrying with llama-3.1-8b-instant...",
-            cloud_model,
-            resp.status_code,
-            resp.text[:120],
-        )
-        payload["model"] = "llama-3.1-8b-instant"
-        resp = requests.post(
-            api_url,
-            headers=headers,
-            json=payload,
-            timeout=timeout,
-        )
+    models_to_try = [cloud_model]
+    if groq_api_key:
+        for alt in [
+            "openai/gpt-oss-20b",
+            "llama-3.3-70b-versatile",
+            "qwen/qwen3.8-27b",
+            "openai/gpt-oss-120b",
+        ]:
+            if alt not in models_to_try:
+                models_to_try.append(alt)
 
-    if resp.status_code != 200:
-        error_detail = resp.text[:300]
-        logger.error("Cloud LLM HTTP %d: %s", resp.status_code, error_detail)
-        raise RuntimeError(f"Cloud LLM error (HTTP {resp.status_code}): {error_detail}")
+    resp = None
+    last_error = ""
+    for candidate in models_to_try:
+        payload["model"] = candidate
+        try:
+            resp = requests.post(
+                api_url,
+                headers=headers,
+                json=payload,
+                timeout=timeout,
+            )
+            if resp.status_code == 200:
+                logger.info("Successfully received answer with model: %s", candidate)
+                break
+            last_error = f"HTTP {resp.status_code}: {resp.text[:250]}"
+            logger.warning(
+                "Model %s failed on cloud provider (%s). Trying next candidate...",
+                candidate,
+                last_error,
+            )
+        except Exception as exc:
+            last_error = str(exc)
+            logger.warning(
+                "Request with model %s encountered exception (%s). Trying next candidate...",
+                candidate,
+                last_error,
+            )
+
+    if resp is None or resp.status_code != 200:
+        logger.error("All cloud LLM candidates failed. Last error: %s", last_error)
+        raise RuntimeError(f"Cloud LLM error: {last_error}")
 
     resp.raise_for_status()
     data = resp.json()
