@@ -149,7 +149,7 @@ function getDocSampleQA(filename: string, pageCount: number) {
   };
 }
 
-function renderInlineFormatting(text: string) {
+function renderInlineFormatting(text: string, sources?: Source[]) {
   if (!text) return null;
 
   // Split on unicode citations (【1†L9-L12】 or 【1】), standard brackets ([1], [Page 1]), bold (**bold**), inline code (`code`), and italics (*italic*)
@@ -162,7 +162,11 @@ function renderInlineFormatting(text: string) {
     // Unicode citation format 【1†L9-L12】 or 【1】
     const unicodeMatch = part.match(/^【(\d+)(?:[†‡][^】]*)?】$/);
     if (unicodeMatch) {
-      const pageNum = unicodeMatch[1];
+      const idx = parseInt(unicodeMatch[1], 10);
+      let pageNum = idx;
+      if (sources && sources.length >= idx && idx > 0) {
+        pageNum = sources[idx - 1].page_number || idx;
+      }
       return (
         <span key={i} className="citation-pill" title={`Source citation: Page ${pageNum}`}>
           <span className="citation-dot">⊙</span> Page {pageNum}
@@ -172,10 +176,14 @@ function renderInlineFormatting(text: string) {
 
     // Standard citation format [1] or [Page 1]
     if (/^\[\d+\]$/.test(part) || /^\[Page \d+\]$/i.test(part)) {
-      const cleanNum = part.replace(/[^\d]/g, "");
+      const cleanNum = parseInt(part.replace(/[^\d]/g, ""), 10);
+      let pageNum = cleanNum;
+      if (sources && sources.length >= cleanNum && cleanNum > 0) {
+        pageNum = sources[cleanNum - 1].page_number || cleanNum;
+      }
       return (
-        <span key={i} className="citation-pill" title={`Source citation: Page ${cleanNum}`}>
-          <span className="citation-dot">⊙</span> Page {cleanNum}
+        <span key={i} className="citation-pill" title={`Source citation: Page ${pageNum}`}>
+          <span className="citation-dot">⊙</span> Page {pageNum}
         </span>
       );
     }
@@ -227,7 +235,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
   );
 }
 
-function TableBlock({ lines }: { lines: string[] }) {
+function TableBlock({ lines, sources }: { lines: string[]; sources?: Source[] }) {
   if (lines.length < 2) return null;
 
   const parseRow = (line: string) => {
@@ -257,7 +265,7 @@ function TableBlock({ lines }: { lines: string[] }) {
         <thead>
           <tr>
             {headerCells.map((h, i) => (
-              <th key={i}>{renderInlineFormatting(h)}</th>
+              <th key={i}>{renderInlineFormatting(h, sources)}</th>
             ))}
           </tr>
         </thead>
@@ -265,7 +273,7 @@ function TableBlock({ lines }: { lines: string[] }) {
           {dataRows.map((row, rIdx) => (
             <tr key={rIdx}>
               {row.map((cell, cIdx) => (
-                <td key={cIdx}>{renderInlineFormatting(cell)}</td>
+                <td key={cIdx}>{renderInlineFormatting(cell, sources)}</td>
               ))}
             </tr>
           ))}
@@ -275,7 +283,7 @@ function TableBlock({ lines }: { lines: string[] }) {
   );
 }
 
-function FormattedMessage({ content }: { content: string }) {
+function FormattedMessage({ content, sources }: { content: string; sources?: Source[] }) {
   if (!content) return null;
   const lines = content.split("\n");
   const elements: React.ReactNode[] = [];
@@ -319,7 +327,7 @@ function FormattedMessage({ content }: { content: string }) {
           break;
         }
       }
-      elements.push(<TableBlock key={`tbl-${i}`} lines={tableLines} />);
+      elements.push(<TableBlock key={`tbl-${i}`} lines={tableLines} sources={sources} />);
       continue;
     }
 
@@ -395,7 +403,7 @@ function FormattedMessage({ content }: { content: string }) {
     if (trimmed.startsWith("### ")) {
       elements.push(
         <h3 key={`h3-${i}`} className="formatted-h3">
-          {renderInlineFormatting(trimmed.slice(4))}
+          {renderInlineFormatting(trimmed.slice(4), sources)}
         </h3>
       );
       i++;
@@ -404,7 +412,7 @@ function FormattedMessage({ content }: { content: string }) {
     if (trimmed.startsWith("## ")) {
       elements.push(
         <h2 key={`h2-${i}`} className="formatted-h2">
-          {renderInlineFormatting(trimmed.slice(3))}
+          {renderInlineFormatting(trimmed.slice(3), sources)}
         </h2>
       );
       i++;
@@ -413,7 +421,7 @@ function FormattedMessage({ content }: { content: string }) {
     if (trimmed.startsWith("# ")) {
       elements.push(
         <h1 key={`h1-${i}`} className="formatted-h1">
-          {renderInlineFormatting(trimmed.slice(2))}
+          {renderInlineFormatting(trimmed.slice(2), sources)}
         </h1>
       );
       i++;
@@ -428,7 +436,7 @@ function FormattedMessage({ content }: { content: string }) {
           <span className="bullet-marker">
             <span className="bullet-glow-dot" />
           </span>
-          <div className="bullet-content">{renderInlineFormatting(bulletText)}</div>
+          <div className="bullet-content">{renderInlineFormatting(bulletText, sources)}</div>
         </div>
       );
       i++;
@@ -442,14 +450,14 @@ function FormattedMessage({ content }: { content: string }) {
         elements.push(
           <div key={`num-${i}`} className="formatted-numbered">
             <span className="num-badge">{numMatch[1]}</span>
-            <div className="bullet-content">{renderInlineFormatting(numMatch[2])}</div>
+            <div className="bullet-content">{renderInlineFormatting(numMatch[2], sources)}</div>
           </div>
         );
       } else if (i + 1 < lines.length && lines[i + 1].trim()) {
         elements.push(
           <div key={`num-${i}`} className="formatted-numbered">
             <span className="num-badge">{numMatch[1]}</span>
-            <div className="bullet-content">{renderInlineFormatting(lines[i + 1].trim())}</div>
+            <div className="bullet-content">{renderInlineFormatting(lines[i + 1].trim(), sources)}</div>
           </div>
         );
         i += 2;
@@ -464,7 +472,7 @@ function FormattedMessage({ content }: { content: string }) {
       elements.push(
         <div key={`num-${i}`} className="formatted-numbered">
           <span className="num-badge">{bareNumMatch[1]}</span>
-          <div className="bullet-content">{renderInlineFormatting(lines[i + 1].trim())}</div>
+          <div className="bullet-content">{renderInlineFormatting(lines[i + 1].trim(), sources)}</div>
         </div>
       );
       i += 2;
@@ -474,7 +482,7 @@ function FormattedMessage({ content }: { content: string }) {
     // 8. Standard paragraph
     elements.push(
       <p key={`p-${i}`} className="formatted-paragraph">
-        {renderInlineFormatting(line)}
+        {renderInlineFormatting(line, sources)}
       </p>
     );
     i++;
@@ -2282,7 +2290,7 @@ export default function HomePage() {
                     </div>
 
                     {message.role === "assistant" ? (
-                      <FormattedMessage content={message.content} />
+                      <FormattedMessage content={message.content} sources={message.sources} />
                     ) : (
                       <p style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.65 }}>
                         {message.content}
