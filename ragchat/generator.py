@@ -54,6 +54,10 @@ RULES:
 
 6. Conversation Awareness:
    - If conversation history is present, use it to resolve follow-up questions and pronouns.
+
+7. Strict Document Fidelity & Zero Hallucination:
+   - When answering from document sources, include ONLY the commands, syntax, data types, and options that appear in the provided text.
+   - NEVER invent or inject external commands (such as VACUUM, ANALYZE, etc.) into the document-based answer.
 """
 
 

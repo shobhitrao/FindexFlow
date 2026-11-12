@@ -29,16 +29,28 @@ BM25_WEIGHT = 0.5
 BM25_K1 = 1.5
 BM25_B = 0.75
 
+# Safe English conversational words that never collide with SQL, Python, C++, or technical syntax.
+# Notice: 'where', 'having', 'from', 'into', 'order', 'group', 'by', 'like', 'as', 'in', 'or', 'not',
+# 'and', 'between', 'all', 'any', 'for', 'while', 'do', 'with', 'is', 'null' are explicitly preserved!
 _BM25_STOP_WORDS = {
-    "a", "about", "above", "after", "again", "against", "all", "am", "an", "and", "any", "are",
-    "as", "at", "be", "because", "been", "before", "being", "below", "between", "both", "but", "by",
-    "could", "did", "do", "does", "doing", "down", "during", "each", "few", "for", "from", "further",
-    "had", "has", "have", "having", "he", "her", "here", "him", "his", "how", "i", "if", "in", "into",
-    "is", "it", "its", "me", "more", "most", "my", "no", "nor", "not", "of", "off", "on", "once", "only",
-    "or", "other", "ought", "our", "out", "over", "own", "same", "she", "should", "so", "some", "such",
-    "than", "that", "the", "their", "theirs", "them", "then", "there", "these", "they", "this", "those",
-    "through", "to", "too", "under", "until", "up", "very", "was", "we", "were", "what", "when", "where",
-    "which", "while", "who", "whom", "why", "with", "would", "you", "your"
+    "a", "an", "the", "this", "that", "these", "those",
+    "i", "me", "my", "myself", "we", "our", "ours", "ourselves",
+    "you", "your", "yours", "yourself", "yourselves",
+    "he", "him", "his", "himself", "she", "her", "hers", "herself",
+    "it", "its", "itself", "they", "them", "their", "theirs", "themselves",
+    "what", "which", "who", "whom", "whose", "why", "how",
+    "am", "is", "are", "was", "were", "be", "been", "being",
+    "to", "of", "by", "at", "about",
+}
+
+# Conversational question framework words downweighted so domain technical nouns/entities dominate BM25 scoring.
+_FRAMEWORK_WORDS = {
+    "difference", "different", "differ", "between",
+    "explain", "explaining", "explanation",
+    "what", "how", "why", "when",
+    "compare", "comparison", "versus", "vs",
+    "define", "definition", "overview", "describe", "description",
+    "give", "show", "provide", "list", "detail", "details",
 }
 
 
@@ -54,7 +66,8 @@ def _tokenize(text: str, filter_stops: bool = True) -> list[str]:
     )
     if filter_stops:
         filtered = [t for t in tokens if t not in _BM25_STOP_WORDS]
-        return filtered if filtered else tokens
+        # Never let stop-word filtering starve short technical queries
+        return filtered if len(filtered) >= 2 else tokens
     return tokens
 
 
@@ -62,7 +75,7 @@ def _bm25_scores(
     query: str,
     documents: list[str],
 ) -> np.ndarray:
-    """Calculate BM25 relevance scores for document chunks."""
+    """Calculate BM25 relevance scores with term coordination and framework calibration."""
 
     document_tokens = [
         _tokenize(document)
@@ -101,6 +114,7 @@ def _bm25_scores(
     )
 
     query_frequency = Counter(query_tokens)
+    unique_query_terms = set(query_tokens)
 
     for index, tokens in enumerate(document_tokens):
 
@@ -108,6 +122,7 @@ def _bm25_scores(
         document_length = document_lengths[index]
 
         score = 0.0
+        matched_distinct_terms = 0
 
         for term, query_count in query_frequency.items():
 
@@ -116,6 +131,7 @@ def _bm25_scores(
             if frequency == 0:
                 continue
 
+            matched_distinct_terms += 1
             document_frequency = document_frequencies[term]
 
             inverse_document_frequency = np.log(
@@ -136,6 +152,9 @@ def _bm25_scores(
                 + BM25_B * document_length / average_length
             )
 
+            # Technical terms carry full weight; question boilerplate carries calibrated weight
+            term_weight = 0.35 if term in _FRAMEWORK_WORDS else 1.25
+
             term_score = (
                 inverse_document_frequency
                 * frequency
@@ -143,9 +162,16 @@ def _bm25_scores(
                 / denominator
             )
 
-            score += term_score * query_count
+            score += term_score * query_count * term_weight
 
-        scores[index] = float(score)
+        # Lucene coordination factor: reward chunks that match multiple distinct query terms
+        coord = (
+            (matched_distinct_terms / len(unique_query_terms)) ** 1.3
+            if unique_query_terms
+            else 1.0
+        )
+
+        scores[index] = float(score * coord)
 
     return scores
 
@@ -301,12 +327,33 @@ def retrieve(
     )
 
     # --------------------------------------------------------
+    # Exact phrase and sequential n-gram proximity bonus
+    # --------------------------------------------------------
+
+    clean_q = re.sub(r"[^\w\s]", " ", question.lower()).strip()
+    q_words = clean_q.split()
+    phrase_boost = np.zeros(len(candidate_texts), dtype=np.float32)
+
+    if len(q_words) >= 2:
+        exact_phrase = clean_q
+        bigrams = [" ".join(q_words[i : i + 2]) for i in range(len(q_words) - 1)]
+        for idx, text in enumerate(candidate_texts):
+            lower_text = text.lower()
+            if exact_phrase in lower_text:
+                phrase_boost[idx] += 4.0
+            else:
+                matched_bigrams = sum(1 for bg in bigrams if bg in lower_text)
+                phrase_boost[idx] += (matched_bigrams / len(bigrams)) * 1.5
+
+    effective_keyword_scores = keyword_scores + phrase_boost
+
+    # --------------------------------------------------------
     # Hybrid ranking using RRF
     # --------------------------------------------------------
 
     fused_scores = _reciprocal_rank_fusion(
         candidate_semantic_scores,
-        keyword_scores,
+        effective_keyword_scores,
     )
 
     ranked_positions = np.argsort(
@@ -314,22 +361,36 @@ def retrieve(
         kind="stable",
     )
 
-    # Multi-page and multi-document diversity selection
-    # Ensures questions requiring cross-page / cross-doc evidence are not starved
+    # Multi-page and multi-document diversity selection with dominant-match pruning
     target_count = max(1, int(top_k))
     selected_positions: list[int] = []
     seen_page_keys: set[tuple[str, int]] = set()
+
+    top_pos = ranked_positions[0] if len(ranked_positions) > 0 else 0
+    top_bm25 = effective_keyword_scores[top_pos] if len(effective_keyword_scores) > 0 else 0.0
+    top_fused = fused_scores[top_pos] if len(fused_scores) > 0 else 0.0
 
     for pos in ranked_positions:
         if len(selected_positions) >= target_count:
             break
         row = candidate_rows[int(pos)]
         key = (row["filename"], int(row["page_number"]))
-        if key not in seen_page_keys:
-            seen_page_keys.add(key)
-            selected_positions.append(int(pos))
+        if key in seen_page_keys:
+            continue
 
-    # Fill remaining slots with next highest ranking chunks if diversity pass didn't fill all
+        cur_bm25 = effective_keyword_scores[int(pos)]
+        cur_sem = candidate_semantic_scores[int(pos)]
+        cur_fused = fused_scores[int(pos)]
+
+        # Dominant match pruning: when top chunk is a high-confidence match, prune weak distractors
+        if len(selected_positions) > 0 and top_bm25 >= 6.0:
+            if cur_bm25 < top_bm25 * 0.40 and cur_sem < 0.16 and cur_fused < top_fused * 0.70:
+                continue
+
+        seen_page_keys.add(key)
+        selected_positions.append(int(pos))
+
+    # Fill remaining slots if diversity pass did not fill target_count
     if len(selected_positions) < target_count:
         for pos in ranked_positions:
             if len(selected_positions) >= target_count:
@@ -357,7 +418,7 @@ def retrieve(
                 "page_number": int(row["page_number"]),
                 "text": row["text"],
                 "score": semantic_score,
-                "bm25_score": float(keyword_scores[int(position)]),
+                "bm25_score": float(effective_keyword_scores[int(position)]),
                 "fused_score": float(fused_scores[int(position)]),
             }
         )
