@@ -150,11 +150,27 @@ function getDocSampleQA(filename: string, pageCount: number) {
 }
 
 function renderInlineFormatting(text: string) {
-  const regex = /(\[\d+\]|\[Page \d+\]|\*\*.*?\*\*|`.*?`)/gi;
+  if (!text) return null;
+
+  // Split on unicode citations (【1†L9-L12】 or 【1】), standard brackets ([1], [Page 1]), bold (**bold**), inline code (`code`), and italics (*italic*)
+  const regex = /(【\d+(?:[†‡][^】]*)?】|\[\d+\]|\[Page \d+\]|\*\*.*?\*\*|`.*?`|(?<!\*)\*[^*]+?\*(?!\*))/gi;
   const parts = text.split(regex);
 
   return parts.map((part, i) => {
     if (!part) return null;
+
+    // Unicode citation format 【1†L9-L12】 or 【1】
+    const unicodeMatch = part.match(/^【(\d+)(?:[†‡][^】]*)?】$/);
+    if (unicodeMatch) {
+      const pageNum = unicodeMatch[1];
+      return (
+        <span key={i} className="citation-pill" title={`Source citation: Page ${pageNum}`}>
+          <span className="citation-dot">⊙</span> Page {pageNum}
+        </span>
+      );
+    }
+
+    // Standard citation format [1] or [Page 1]
     if (/^\[\d+\]$/.test(part) || /^\[Page \d+\]$/i.test(part)) {
       const cleanNum = part.replace(/[^\d]/g, "");
       return (
@@ -163,9 +179,13 @@ function renderInlineFormatting(text: string) {
         </span>
       );
     }
+
+    // Bold formatting **text**
     if (part.startsWith("**") && part.endsWith("**") && part.length >= 4) {
       return <strong key={i} className="highlight-term">{part.slice(2, -2)}</strong>;
     }
+
+    // Inline code `text`
     if (part.startsWith("`") && part.endsWith("`") && part.length >= 2) {
       return (
         <code key={i} className="inline-code">
@@ -173,83 +193,256 @@ function renderInlineFormatting(text: string) {
         </code>
       );
     }
+
+    // Italic formatting *text*
+    if (part.startsWith("*") && part.endsWith("*") && part.length >= 3) {
+      return <em key={i} className="highlight-italic">{part.slice(1, -1)}</em>;
+    }
+
     return part;
   });
+}
+
+function CodeBlock({ code, language }: { code: string; language: string }) {
+  const [copied, setCopied] = useState(false);
+
+  const handleCopy = () => {
+    navigator.clipboard.writeText(code);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  return (
+    <div className="code-block-container">
+      <div className="code-block-header">
+        <span className="code-lang-label">{language || "CODE"}</span>
+        <button type="button" className="code-copy-btn" onClick={handleCopy}>
+          {copied ? "✓ Copied" : "Copy"}
+        </button>
+      </div>
+      <pre className="code-block-pre">
+        <code>{code}</code>
+      </pre>
+    </div>
+  );
+}
+
+function TableBlock({ lines }: { lines: string[] }) {
+  if (lines.length < 2) return null;
+
+  const parseRow = (line: string) => {
+    const trimmed = line.trim();
+    const withoutEdges = trimmed.replace(/^\|/, "").replace(/\|$/, "");
+    return withoutEdges.split("|").map((cell) => cell.trim());
+  };
+
+  const isSeparator = (line: string) => {
+    return /^\|?(\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/.test(line.trim());
+  };
+
+  const headerCells = parseRow(lines[0]);
+  const dataRows: string[][] = [];
+
+  for (let i = 1; i < lines.length; i++) {
+    if (isSeparator(lines[i])) continue;
+    const cells = parseRow(lines[i]);
+    if (cells.length > 0 && cells.some((c) => c.length > 0)) {
+      dataRows.push(cells);
+    }
+  }
+
+  return (
+    <div className="table-wrapper">
+      <table className="formatted-table">
+        <thead>
+          <tr>
+            {headerCells.map((h, i) => (
+              <th key={i}>{renderInlineFormatting(h)}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {dataRows.map((row, rIdx) => (
+            <tr key={rIdx}>
+              {row.map((cell, cIdx) => (
+                <td key={cIdx}>{renderInlineFormatting(cell)}</td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
 }
 
 function FormattedMessage({ content }: { content: string }) {
   if (!content) return null;
   const lines = content.split("\n");
+  const elements: React.ReactNode[] = [];
 
-  return (
-    <div className="formatted-message">
-      {lines.map((line, idx) => {
-        const trimmed = line.trim();
-        if (!trimmed) {
-          return <div key={idx} style={{ height: 8 }} />;
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    // 1. Empty lines
+    if (!trimmed) {
+      elements.push(<div key={`sp-${i}`} style={{ height: 6 }} />);
+      i++;
+      continue;
+    }
+
+    // 2. Fenced Code Block: starts with ```
+    if (trimmed.startsWith("```")) {
+      const lang = trimmed.slice(3).trim();
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++; // skip closing ```
+      const fullCode = codeLines.join("\n");
+      elements.push(<CodeBlock key={`cb-${i}`} code={fullCode} language={lang} />);
+      continue;
+    }
+
+    // 3. Markdown Table: starts and ends with |
+    if (trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.includes("|", 1)) {
+      const tableLines: string[] = [];
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (cur.startsWith("|") && cur.endsWith("|")) {
+          tableLines.push(cur);
+          i++;
+        } else {
+          break;
         }
+      }
+      elements.push(<TableBlock key={`tbl-${i}`} lines={tableLines} />);
+      continue;
+    }
 
-        if (
-          trimmed.startsWith("**Document-Based Answer**") ||
-          trimmed.startsWith("**PDF-Based Answer**") ||
-          trimmed.startsWith("### Document-Based Answer") ||
-          trimmed.startsWith("## Document-Based Answer")
-        ) {
-          return (
-            <div key={idx} className="answer-section-badge doc-badge">
-              <span className="badge-pulse-dot doc-dot" />
-              <span className="badge-icon">📘</span>
-              <span className="badge-title">Document-Based Answer</span>
-              <span className="badge-sub-label">Grounded in uploaded document</span>
-            </div>
-          );
-        }
+    // 4. Badges (Document-Based Answer / General Knowledge / Supplementary Knowledge)
+    if (
+      trimmed.startsWith("**Document-Based Answer**") ||
+      trimmed.startsWith("**PDF-Based Answer**") ||
+      trimmed.startsWith("### Document-Based Answer") ||
+      trimmed.startsWith("## Document-Based Answer")
+    ) {
+      elements.push(
+        <div key={`doc-${i}`} className="answer-section-badge doc-badge">
+          <span className="badge-pulse-dot doc-dot" />
+          <span className="badge-icon">📘</span>
+          <span className="badge-title">Document-Based Answer</span>
+          <span className="badge-sub-label">Grounded in uploaded document</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
 
-        if (
-          trimmed.startsWith("**General Knowledge**") ||
-          trimmed.startsWith("### General Knowledge") ||
-          trimmed.startsWith("## General Knowledge")
-        ) {
-          return (
-            <div key={idx} className="answer-section-badge gk-badge">
-              <span className="badge-pulse-dot gk-dot" />
-              <span className="badge-icon">🌐</span>
-              <span className="badge-title">General Knowledge</span>
-              <span className="badge-sub-label">Supplemental context</span>
-            </div>
-          );
-        }
+    if (
+      trimmed.startsWith("**General Knowledge**") ||
+      trimmed.startsWith("### General Knowledge") ||
+      trimmed.startsWith("## General Knowledge")
+    ) {
+      elements.push(
+        <div key={`gk-${i}`} className="answer-section-badge gk-badge">
+          <span className="badge-pulse-dot gk-dot" />
+          <span className="badge-icon">🌐</span>
+          <span className="badge-title">General Knowledge</span>
+          <span className="badge-sub-label">Supplemental context</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
 
-        if (/^[-*•]\s+/.test(trimmed)) {
-          const bulletText = trimmed.replace(/^[-*•]\s+/, "");
-          return (
-            <div key={idx} className="formatted-bullet">
-              <span className="bullet-marker">
-                <span className="bullet-glow-dot" />
-              </span>
-              <div className="bullet-content">{renderInlineFormatting(bulletText)}</div>
-            </div>
-          );
-        }
+    if (
+      trimmed.startsWith("**Supplementary Knowledge**") ||
+      trimmed.startsWith("### Supplementary Knowledge") ||
+      trimmed.startsWith("## Supplementary Knowledge")
+    ) {
+      elements.push(
+        <div key={`supp-${i}`} className="answer-section-badge gk-badge">
+          <span className="badge-pulse-dot gk-dot" />
+          <span className="badge-icon">💡</span>
+          <span className="badge-title">Supplementary Knowledge</span>
+          <span className="badge-sub-label">Additional context</span>
+        </div>
+      );
+      i++;
+      continue;
+    }
 
-        const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
-        if (numMatch) {
-          return (
-            <div key={idx} className="formatted-numbered">
-              <span className="num-badge">{numMatch[1]}</span>
-              <div className="bullet-content">{renderInlineFormatting(numMatch[2])}</div>
-            </div>
-          );
-        }
+    // 5. Headings
+    if (trimmed.startsWith("### ")) {
+      elements.push(
+        <h3 key={`h3-${i}`} className="formatted-h3">
+          {renderInlineFormatting(trimmed.slice(4))}
+        </h3>
+      );
+      i++;
+      continue;
+    }
+    if (trimmed.startsWith("## ")) {
+      elements.push(
+        <h2 key={`h2-${i}`} className="formatted-h2">
+          {renderInlineFormatting(trimmed.slice(3))}
+        </h2>
+      );
+      i++;
+      continue;
+    }
+    if (trimmed.startsWith("# ")) {
+      elements.push(
+        <h1 key={`h1-${i}`} className="formatted-h1">
+          {renderInlineFormatting(trimmed.slice(2))}
+        </h1>
+      );
+      i++;
+      continue;
+    }
 
-        return (
-          <p key={idx} className="formatted-paragraph">
-            {renderInlineFormatting(line)}
-          </p>
-        );
-      })}
-    </div>
-  );
+    // 6. Bullets (- , * , • )
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const bulletText = trimmed.replace(/^[-*•]\s+/, "");
+      elements.push(
+        <div key={`b-${i}`} className="formatted-bullet">
+          <span className="bullet-marker">
+            <span className="bullet-glow-dot" />
+          </span>
+          <div className="bullet-content">{renderInlineFormatting(bulletText)}</div>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 7. Numbered lists (1. , 2. )
+    const numMatch = trimmed.match(/^(\d+)\.\s+(.*)/);
+    if (numMatch) {
+      elements.push(
+        <div key={`num-${i}`} className="formatted-numbered">
+          <span className="num-badge">{numMatch[1]}</span>
+          <div className="bullet-content">{renderInlineFormatting(numMatch[2])}</div>
+        </div>
+      );
+      i++;
+      continue;
+    }
+
+    // 8. Standard paragraph
+    elements.push(
+      <p key={`p-${i}`} className="formatted-paragraph">
+        {renderInlineFormatting(line)}
+      </p>
+    );
+    i++;
+  }
+
+  return <div className="formatted-message">{elements}</div>;
 }
 
 export default function HomePage() {
