@@ -203,12 +203,22 @@ def _parse_sections(content: str) -> tuple[str, str]:
 
 @lru_cache(maxsize=4)
 def _resolve_cloud_model(auth_key: str, is_groq: bool) -> str:
-    """Find the best active model supported by this API key."""
+    """Find the best active chat model supported by this API key."""
     configured = os.getenv("CLOUD_LLM_MODEL", "").strip()
     if not is_groq:
         return configured or "gpt-4o-mini"
 
-    # Default robust Groq free-tier model
+    # Strictly allowed, verified general-purpose Groq chat models
+    ALLOWED_CHAT_MODELS = [
+        "llama-3.3-70b-versatile",
+        "llama-3.1-8b-instant",
+        "llama-3.1-70b-versatile",
+        "llama3-70b-8192",
+        "llama3-8b-8192",
+        "mixtral-8x7b-32768",
+        "gemma2-9b-it",
+    ]
+
     default_groq = "llama-3.1-8b-instant"
 
     try:
@@ -225,32 +235,20 @@ def _resolve_cloud_model(auth_key: str, is_groq: bool) -> str:
                 if isinstance(m, dict) and m.get("id")
             }
 
-            # If user configured a model and it's valid, keep it
-            if configured and configured in active_ids:
+            # If user configured a valid allowed chat model, use it
+            if configured and configured in active_ids and configured in ALLOWED_CHAT_MODELS:
                 return configured
 
-            # Fallback list of tested Groq models
-            for candidate in [
-                "llama-3.1-8b-instant",
-                "llama-3.3-70b-versatile",
-                "llama-3.1-70b-versatile",
-                "llama3-70b-8192",
-                "llama3-8b-8192",
-                "mixtral-8x7b-32768",
-                "gemma2-9b-it",
-            ]:
+            # Fallback list of tested Groq chat models in priority order
+            for candidate in ALLOWED_CHAT_MODELS:
                 if candidate in active_ids:
                     logger.info("Auto-selected active Groq model: %s", candidate)
                     return candidate
 
-            if active_ids:
-                selected = next(iter(active_ids))
-                logger.info("Using first available Groq model: %s", selected)
-                return selected
     except Exception as exc:
         logger.warning("Could not auto-detect Groq models: %s", exc)
 
-    return configured or default_groq
+    return default_groq
 
 
 def check_ollama(
@@ -327,9 +325,14 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
         stream=True,
         timeout=timeout,
     )
-    # Automatic fallback if 404 model_not_found
-    if resp.status_code == 404 and "model" in resp.text and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
-        logger.warning("Model %s returned 404 on Groq. Retrying with llama-3.1-8b-instant...", cloud_model)
+    # Automatic fallback if model fails (400 terms required, 404 not found, 422, etc.)
+    if resp.status_code != 200 and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
+        logger.warning(
+            "Model %s returned HTTP %d on Groq (%s). Retrying with llama-3.1-8b-instant...",
+            cloud_model,
+            resp.status_code,
+            resp.text[:120],
+        )
         payload["model"] = "llama-3.1-8b-instant"
         resp = requests.post(
             api_url,
@@ -403,9 +406,14 @@ def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
         json=payload,
         timeout=timeout,
     )
-    # Automatic fallback if 404 model_not_found
-    if resp.status_code == 404 and "model" in resp.text and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
-        logger.warning("Model %s returned 404 on Groq. Retrying with llama-3.1-8b-instant...", cloud_model)
+    # Automatic fallback if model fails (400 terms required, 404 not found, 422, etc.)
+    if resp.status_code != 200 and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
+        logger.warning(
+            "Model %s returned HTTP %d on Groq (%s). Retrying with llama-3.1-8b-instant...",
+            cloud_model,
+            resp.status_code,
+            resp.text[:120],
+        )
         payload["model"] = "llama-3.1-8b-instant"
         resp = requests.post(
             api_url,
