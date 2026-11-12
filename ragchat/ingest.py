@@ -51,7 +51,7 @@ def index_document(
 
     chunks = chunk_pages(
         pages,
-        model.tokenizer,
+        getattr(model, "tokenizer", None),
     )
 
     if not chunks:

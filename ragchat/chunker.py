@@ -9,7 +9,7 @@ from .config import CHUNK_OVERLAP_TOKENS, CHUNK_TOKEN_LIMIT
 logger = logging.getLogger("rag_chatbot")
 
 
-def _split_text(text: str, tokenizer) -> list[str]:
+def _split_text(text: str, tokenizer=None) -> list[str]:
     """Split text into overlapping token chunks."""
 
     if not isinstance(text, str) or not text.strip():
@@ -23,6 +23,22 @@ def _split_text(text: str, tokenizer) -> list[str]:
             "CHUNK_OVERLAP_TOKENS must be non-negative and smaller "
             "than CHUNK_TOKEN_LIMIT."
         )
+
+    if tokenizer is None or not hasattr(tokenizer, "encode"):
+        words = text.split()
+        if not words:
+            return []
+        chunks: list[str] = []
+        start = 0
+        while start < len(words):
+            end = min(start + CHUNK_TOKEN_LIMIT, len(words))
+            chunk = " ".join(words[start:end]).strip()
+            if chunk:
+                chunks.append(chunk)
+            if end >= len(words):
+                break
+            start = end - CHUNK_OVERLAP_TOKENS
+        return chunks
 
     token_ids = tokenizer.encode(
         text,
@@ -60,7 +76,7 @@ def _split_text(text: str, tokenizer) -> list[str]:
 
 def chunk_pages(
     pages: list[dict],
-    tokenizer,
+    tokenizer=None,
 ) -> list[dict]:
     """
     Split extracted PDF pages into overlapping chunks.
