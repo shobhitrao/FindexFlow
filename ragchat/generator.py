@@ -264,6 +264,11 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
         stream=True,
         timeout=timeout,
     )
+    if resp.status_code != 200:
+        error_detail = resp.text[:300]
+        logger.error("Cloud LLM streaming HTTP %d: %s", resp.status_code, error_detail)
+        raise RuntimeError(f"Cloud LLM error (HTTP {resp.status_code}): {error_detail}")
+
     resp.raise_for_status()
 
     def _generator():
@@ -326,6 +331,11 @@ def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
         json=payload,
         timeout=timeout,
     )
+    if resp.status_code != 200:
+        error_detail = resp.text[:300]
+        logger.error("Cloud LLM HTTP %d: %s", resp.status_code, error_detail)
+        raise RuntimeError(f"Cloud LLM error (HTTP {resp.status_code}): {error_detail}")
+
     resp.raise_for_status()
     data = resp.json()
     return data.get("choices", [{}])[0].get("message", {}).get("content", "")
@@ -449,18 +459,24 @@ Follow the exact output format from the system instructions.
         },
     ]
 
-    try:
-        cloud_answer = _call_cloud_llm(messages, timeout=timeout)
-        if cloud_answer:
-            cleaned_response = clean_model_output(cloud_answer)
-            doc_answer, general_answer = parse_sections(cleaned_response)
-            citations = extract_citations(doc_answer)
-            valid_citations = [c for c in citations if 1 <= c <= len(sources)]
-            if not valid_citations:
-                doc_answer = remove_citations(doc_answer)
-            return format_final_answer(doc_answer, general_answer, valid_citations)
-    except Exception as exc:
-        logger.warning("Cloud LLM generation failed, falling back to local: %s", exc)
+    cloud_key = os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
+    if cloud_key:
+        try:
+            cloud_answer = _call_cloud_llm(messages, timeout=timeout)
+            if cloud_answer:
+                cleaned_response = clean_model_output(cloud_answer)
+                doc_answer, general_answer = parse_sections(cleaned_response)
+                citations = extract_citations(doc_answer)
+                valid_citations = [c for c in citations if 1 <= c <= len(sources)]
+                if not valid_citations:
+                    doc_answer = remove_citations(doc_answer)
+                return format_final_answer(doc_answer, general_answer, valid_citations)
+        except Exception as exc:
+            logger.warning("Cloud LLM generation failed: %s", exc)
+            if os.getenv("RENDER") or os.getenv("PORT"):
+                raise RuntimeError(f"Cloud LLM error: {exc}. Please verify GROQ_API_KEY in Render settings.") from exc
+    elif os.getenv("RENDER") or os.getenv("PORT"):
+        raise RuntimeError("GROQ_API_KEY is not configured in Render environment variables. Please add GROQ_API_KEY to enable 24/7 AI answers.")
 
     try:
 
@@ -716,14 +732,21 @@ Please answer using your general knowledge under '**General Knowledge**'."""
         {"role": "user", "content": user_content},
     ]
 
-    try:
-        cloud_gen = _stream_cloud_llm(messages, timeout=timeout)
-        if cloud_gen is not None:
-            for token in cloud_gen:
-                yield token
+    cloud_key = os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
+    if cloud_key:
+        try:
+            cloud_gen = _stream_cloud_llm(messages, timeout=timeout)
+            if cloud_gen is not None:
+                for token in cloud_gen:
+                    yield token
+                return
+        except Exception as exc:
+            logger.warning("Cloud LLM streaming failed: %s", exc)
+            yield f"Cloud AI streaming error: {exc}. Please verify your GROQ_API_KEY in Render."
             return
-    except Exception as exc:
-        logger.warning("Cloud LLM streaming failed, falling back to local Ollama: %s", exc)
+    elif os.getenv("RENDER") or os.getenv("PORT"):
+        yield "AI streaming is running in cloud mode. Please set GROQ_API_KEY in Render environment variables to enable 24/7 AI chat."
+        return
 
     api_base = _normalize_base_url(base_url)
 

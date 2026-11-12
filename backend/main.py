@@ -145,7 +145,7 @@ class UpdateProfileRequest(BaseModel):
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
     top_k: int = Field(default=4, ge=1, le=8)
-    minimum_score: float = Field(default=0.35, ge=0.0, le=0.9)
+    minimum_score: float = Field(default=0.20, ge=0.0, le=0.9)
     conversation_id: str | None = None
     document_id: str | None = None
 
@@ -580,12 +580,17 @@ async def health() -> dict[str, Any]:
             OLLAMA_BASE_URL,
         )
 
+        has_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
+        has_openai = bool(os.getenv("OPENAI_API_KEY", "").strip())
+
         result = {
             "status": "ok",
             "ollama_available": ollama_ready,
             "configured_model_available": (
-                OLLAMA_MODEL_NAME in models
+                OLLAMA_MODEL_NAME in models or has_groq or has_openai
             ),
+            "cloud_configured": has_groq or has_openai,
+            "cloud_provider": "groq" if has_groq else ("openai" if has_openai else None),
         }
         _last_health_check_time = now
         _last_health_check_result = result
