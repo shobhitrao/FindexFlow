@@ -1,6 +1,7 @@
 
 from __future__ import annotations
 
+from functools import lru_cache
 import json
 import logging
 import os
@@ -188,6 +189,58 @@ def _parse_sections(content: str) -> tuple[str, str]:
     return doc_answer, general_answer
 
 
+@lru_cache(maxsize=4)
+def _resolve_cloud_model(auth_key: str, is_groq: bool) -> str:
+    """Find the best active model supported by this API key."""
+    configured = os.getenv("CLOUD_LLM_MODEL", "").strip()
+    if not is_groq:
+        return configured or "gpt-4o-mini"
+
+    # Default robust Groq free-tier model
+    default_groq = "llama-3.1-8b-instant"
+
+    try:
+        resp = requests.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {auth_key}"},
+            timeout=5,
+        )
+        if resp.status_code == 200:
+            data = resp.json().get("data", [])
+            active_ids = {
+                m.get("id")
+                for m in data
+                if isinstance(m, dict) and m.get("id")
+            }
+
+            # If user configured a model and it's valid, keep it
+            if configured and configured in active_ids:
+                return configured
+
+            # Fallback list of tested Groq models
+            for candidate in [
+                "llama-3.1-8b-instant",
+                "llama-3.3-70b-versatile",
+                "llama-3.1-70b-versatile",
+                "llama3-70b-8192",
+                "llama3-8b-8192",
+                "mixtral-8x7b-32768",
+                "gemma2-9b-it",
+            ]:
+                if candidate in active_ids:
+                    logger.info("Auto-selected active Groq model: %s", candidate)
+                    return candidate
+
+            if active_ids:
+                selected = next(iter(active_ids))
+                logger.info("Using first available Groq model: %s", selected)
+                return selected
+    except Exception as exc:
+        logger.warning("Could not auto-detect Groq models: %s", exc)
+
+    return configured or default_groq
+
+
 def check_ollama(
     base_url: str = DEFAULT_BASE_URL,
     timeout: int = 10,
@@ -195,7 +248,8 @@ def check_ollama(
     """Check Ollama availability and installed models (or cloud LLM if configured)."""
     cloud_key = os.getenv("GROQ_API_KEY", "").strip() or os.getenv("OPENAI_API_KEY", "").strip()
     if cloud_key:
-        cloud_model = os.getenv("CLOUD_LLM_MODEL", "llama-3.3-70b-versatile" if os.getenv("GROQ_API_KEY") else "gpt-4o-mini")
+        is_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
+        cloud_model = _resolve_cloud_model(cloud_key, is_groq)
         return True, [cloud_model, DEFAULT_MODEL, OLLAMA_MODEL_NAME], None
 
     try:
@@ -241,10 +295,7 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
         else "https://api.openai.com/v1/chat/completions"
     )
     auth_key = groq_api_key or openai_api_key
-    cloud_model = os.getenv(
-        "CLOUD_LLM_MODEL",
-        "llama-3.3-70b-versatile" if groq_api_key else "gpt-4o-mini",
-    )
+    cloud_model = _resolve_cloud_model(auth_key, bool(groq_api_key))
 
     headers = {
         "Authorization": f"Bearer {auth_key}",
@@ -264,6 +315,18 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
         stream=True,
         timeout=timeout,
     )
+    # Automatic fallback if 404 model_not_found
+    if resp.status_code == 404 and "model" in resp.text and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
+        logger.warning("Model %s returned 404 on Groq. Retrying with llama-3.1-8b-instant...", cloud_model)
+        payload["model"] = "llama-3.1-8b-instant"
+        resp = requests.post(
+            api_url,
+            headers=headers,
+            json=payload,
+            stream=True,
+            timeout=timeout,
+        )
+
     if resp.status_code != 200:
         error_detail = resp.text[:300]
         logger.error("Cloud LLM streaming HTTP %d: %s", resp.status_code, error_detail)
@@ -309,10 +372,7 @@ def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
         else "https://api.openai.com/v1/chat/completions"
     )
     auth_key = groq_api_key or openai_api_key
-    cloud_model = os.getenv(
-        "CLOUD_LLM_MODEL",
-        "llama-3.3-70b-versatile" if groq_api_key else "gpt-4o-mini",
-    )
+    cloud_model = _resolve_cloud_model(auth_key, bool(groq_api_key))
 
     headers = {
         "Authorization": f"Bearer {auth_key}",
@@ -331,6 +391,17 @@ def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
         json=payload,
         timeout=timeout,
     )
+    # Automatic fallback if 404 model_not_found
+    if resp.status_code == 404 and "model" in resp.text and cloud_model != "llama-3.1-8b-instant" and groq_api_key:
+        logger.warning("Model %s returned 404 on Groq. Retrying with llama-3.1-8b-instant...", cloud_model)
+        payload["model"] = "llama-3.1-8b-instant"
+        resp = requests.post(
+            api_url,
+            headers=headers,
+            json=payload,
+            timeout=timeout,
+        )
+
     if resp.status_code != 200:
         error_detail = resp.text[:300]
         logger.error("Cloud LLM HTTP %d: %s", resp.status_code, error_detail)

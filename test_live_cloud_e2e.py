@@ -136,7 +136,7 @@ def run_test():
         r = session.get(f"{BASE_URL}/api/documents", timeout=15)
         assert r.status_code == 200, f"Expected 200, got {r.status_code}: {r.text}"
         data = r.json()
-        docs = data.get("documents", [])
+        docs = data if isinstance(data, list) else data.get("documents", [])
         found = any(d["id"] == doc_id for d in docs)
         assert found, f"Uploaded document {doc_id} not found in list: {docs}"
         print(f"   ✅ PASS: Document appears in user's library ({len(docs)} document total)")
