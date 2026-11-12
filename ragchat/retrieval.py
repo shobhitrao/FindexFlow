@@ -386,6 +386,8 @@ def retrieve(
                 "page_number": int(row["page_number"]),
                 "text": row["text"],
                 "score": semantic_score,
+                "bm25_score": float(keyword_scores[int(position)]),
+                "fused_score": float(fused_scores[int(position)]),
             }
         )
 

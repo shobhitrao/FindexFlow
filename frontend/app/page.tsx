@@ -320,7 +320,7 @@ export default function HomePage() {
 
   // RAG knobs state
   const [topK, setTopK] = useState(4);
-  const [minScore, setMinScore] = useState(0.35);
+  const [minScore, setMinScore] = useState(0.15);
 
   // All Documents Modal state
   const [allDocsOpen, setAllDocsOpen] = useState(false);
@@ -434,7 +434,10 @@ export default function HomePage() {
       const savedTopK = localStorage.getItem("findexflow_top_k");
       if (savedTopK) setTopK(parseInt(savedTopK, 10) || 4);
       const savedMinScore = localStorage.getItem("findexflow_min_score");
-      if (savedMinScore) setMinScore(parseFloat(savedMinScore) || 0.35);
+      if (savedMinScore) {
+        const parsed = parseFloat(savedMinScore);
+        setMinScore(parsed > 0.25 ? 0.15 : parsed || 0.15);
+      }
     }
   }, []);
 

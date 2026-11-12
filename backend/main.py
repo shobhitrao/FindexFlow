@@ -1062,10 +1062,12 @@ async def chat(
         # Apply similarity threshold
         # ----------------------------------------------------
 
+        effective_min_score = min(request.minimum_score, 0.15)
         sources = [
             item
             for item in candidates
-            if item["score"] >= request.minimum_score
+            if item.get("bm25_score", 0.0) > 0.0
+            or item["score"] >= effective_min_score
         ]
 
         # ----------------------------------------------------
@@ -1309,10 +1311,12 @@ async def chat_stream(
         document_id=request.document_id,
     )
 
+    effective_min_score = min(request.minimum_score, 0.15)
     sources = [
         item
         for item in candidates
-        if item["score"] >= request.minimum_score
+        if item.get("bm25_score", 0.0) > 0.0
+        or item["score"] >= effective_min_score
     ]
 
     phase_match = re.search(
