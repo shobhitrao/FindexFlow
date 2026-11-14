@@ -111,3 +111,4 @@ def delete_file_from_storage(key: str) -> bool:
     except Exception as exc:
         logger.warning("Failed to delete object from Neon Object Storage | key=%s | error=%s", key, exc)
         return False
+

@@ -214,6 +214,10 @@ def _migrate_documents_table() -> None:
             conn.execute(
                 "ALTER TABLE documents ADD COLUMN user_id TEXT REFERENCES users(id)"
             )
+        if "storage_key" not in columns:
+            conn.execute(
+                "ALTER TABLE documents ADD COLUMN storage_key TEXT"
+            )
 
         has_global_unique = _has_unique_index(
             conn,
@@ -242,6 +246,7 @@ def _migrate_documents_table() -> None:
                     byte_size INTEGER NOT NULL,
                     uploaded_at TEXT NOT NULL,
                     user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                    storage_key TEXT,
                     UNIQUE(user_id, sha256)
                 )
                 """
@@ -258,7 +263,8 @@ def _migrate_documents_table() -> None:
                     embedding_model,
                     byte_size,
                     uploaded_at,
-                    user_id
+                    user_id,
+                    storage_key
                 )
                 SELECT
                     id,
@@ -269,7 +275,8 @@ def _migrate_documents_table() -> None:
                     embedding_model,
                     byte_size,
                     uploaded_at,
-                    user_id
+                    user_id,
+                    storage_key
                 FROM documents
                 """
             )
@@ -350,6 +357,7 @@ def initialize_database() -> None:
                     storage_key TEXT,
                     UNIQUE(user_id, sha256)
                 );
+                ALTER TABLE documents ADD COLUMN IF NOT EXISTS storage_key TEXT;
                 CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id, uploaded_at DESC);
 
                 CREATE TABLE IF NOT EXISTS chunks (
@@ -421,6 +429,7 @@ def initialize_database() -> None:
                 byte_size INTEGER NOT NULL,
                 uploaded_at TEXT NOT NULL,
                 user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                storage_key TEXT,
                 UNIQUE(user_id, sha256)
             );
 
@@ -467,13 +476,20 @@ def initialize_database() -> None:
             """
         )
 
-        # Add ownership columns to databases created before authentication.
+        # Add ownership and storage columns to databases created earlier.
         document_columns = _columns(conn, "documents")
         if "user_id" not in document_columns:
             conn.execute(
                 """
                 ALTER TABLE documents
                 ADD COLUMN user_id TEXT REFERENCES users(id)
+                """
+            )
+        if "storage_key" not in document_columns:
+            conn.execute(
+                """
+                ALTER TABLE documents
+                ADD COLUMN storage_key TEXT
                 """
             )
 
@@ -959,27 +975,50 @@ def save_document(
                     (row["id"], user_id),
                 )
 
-            conn.execute(
-                """
-                INSERT INTO documents (
-                    id, filename, sha256, page_count, chunk_count,
-                    embedding_model, byte_size, uploaded_at, user_id, storage_key
+            doc_cols = _columns(conn, "documents") if not DATABASE_URL else {"storage_key"}
+            if "storage_key" in doc_cols:
+                conn.execute(
+                    """
+                    INSERT INTO documents (
+                        id, filename, sha256, page_count, chunk_count,
+                        embedding_model, byte_size, uploaded_at, user_id, storage_key
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        document_id,
+                        filename,
+                        sha256,
+                        page_count,
+                        len(chunks),
+                        embedding_model,
+                        byte_size,
+                        uploaded_at,
+                        user_id,
+                        storage_key,
+                    ),
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
-                (
-                    document_id,
-                    filename,
-                    sha256,
-                    page_count,
-                    len(chunks),
-                    embedding_model,
-                    byte_size,
-                    uploaded_at,
-                    user_id,
-                    storage_key,
-                ),
-            )
+            else:
+                conn.execute(
+                    """
+                    INSERT INTO documents (
+                        id, filename, sha256, page_count, chunk_count,
+                        embedding_model, byte_size, uploaded_at, user_id
+                    )
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        document_id,
+                        filename,
+                        sha256,
+                        page_count,
+                        len(chunks),
+                        embedding_model,
+                        byte_size,
+                        uploaded_at,
+                        user_id,
+                    ),
+                )
 
             conn.executemany(
                 """
@@ -1028,12 +1067,14 @@ def delete_document(
 
     storage_key = None
     with connection() as conn:
-        doc = conn.execute(
-            "SELECT storage_key FROM documents WHERE id = ? AND user_id = ?",
-            (document_id, user_id),
-        ).fetchone()
-        if doc and doc.get("storage_key"):
-            storage_key = doc["storage_key"]
+        doc_cols = _columns(conn, "documents") if not DATABASE_URL else {"storage_key"}
+        if "storage_key" in doc_cols:
+            doc = conn.execute(
+                "SELECT storage_key FROM documents WHERE id = ? AND user_id = ?",
+                (document_id, user_id),
+            ).fetchone()
+            if doc and doc["storage_key"]:
+                storage_key = doc["storage_key"]
 
         cursor = conn.execute(
             """
