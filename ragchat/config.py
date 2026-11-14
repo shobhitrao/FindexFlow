@@ -9,10 +9,20 @@ from dotenv import load_dotenv
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
 
+# Load Neon and local environment variables (.env.local overrides/supplements .env)
+load_dotenv(PROJECT_DIR / ".env.local")
 load_dotenv(PROJECT_DIR / ".env")
 
 DATA_DIR = PROJECT_DIR / "data"
 DATABASE_PATH = DATA_DIR / "rag_chatbot.sqlite3"
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+
+# Neon Object Storage settings (S3-compatible)
+AWS_ACCESS_KEY_ID = os.getenv("AWS_ACCESS_KEY_ID", "").strip()
+AWS_SECRET_ACCESS_KEY = os.getenv("AWS_SECRET_ACCESS_KEY", "").strip()
+AWS_ENDPOINT_URL_S3 = os.getenv("AWS_ENDPOINT_URL_S3", "").strip()
+AWS_REGION = os.getenv("AWS_REGION", "us-east-2").strip()
+NEON_STORAGE_BUCKET = os.getenv("NEON_STORAGE_BUCKET", "assets").strip()
 
 EMBEDDING_MODEL_NAME = os.getenv(
     "EMBEDDING_MODEL",

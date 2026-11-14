@@ -66,6 +66,21 @@ def index_document(
 
     doc_id = str(uuid.uuid4())
 
+    storage_key = None
+    try:
+        from .object_storage import is_object_storage_available, upload_file_to_storage
+        if is_object_storage_available():
+            clean_name = Path(filename).name
+            content_type = "application/pdf" if clean_name.lower().endswith(".pdf") else "application/octet-stream"
+            storage_key = upload_file_to_storage(
+                key=f"documents/{user_id}/{doc_id}/{clean_name}",
+                data=file_bytes,
+                content_type=content_type,
+            )
+    except Exception as exc:
+        import logging
+        logging.getLogger("ragchat.ingest").warning("Could not backup to object storage: %s", exc)
+
     save_document(
         document_id=doc_id,
         filename=Path(filename).name,
@@ -79,6 +94,7 @@ def index_document(
         embedding_model=EMBEDDING_MODEL_NAME,
         byte_size=len(file_bytes),
         user_id=user_id,
+        storage_key=storage_key,
     )
 
     document = get_document_by_hash(

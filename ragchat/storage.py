@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import re
 import secrets
 import sqlite3
 import uuid
@@ -13,9 +15,9 @@ from typing import Iterator, Sequence
 import numpy as np
 from pwdlib import PasswordHash
 
-from .config import DATA_DIR, DATABASE_PATH
+from .config import DATA_DIR, DATABASE_PATH, DATABASE_URL
 
-
+logger = logging.getLogger("ragchat.storage")
 password_hash = PasswordHash.recommended()
 
 
@@ -27,24 +29,125 @@ def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+class PgCursorAdapter:
+    """Wrap psycopg2 RealDictCursor so it behaves identically to sqlite3 cursor."""
+
+    def __init__(self, cursor):
+        self._cursor = cursor
+
+    def fetchone(self) -> dict | None:
+        row = self._cursor.fetchone()
+        return dict(row) if row is not None else None
+
+    def fetchall(self) -> list[dict]:
+        rows = self._cursor.fetchall()
+        return [dict(r) for r in rows]
+
+    @property
+    def rowcount(self) -> int:
+        return self._cursor.rowcount
+
+    def __iter__(self):
+        return iter(self.fetchall())
+
+
+def _convert_sql_for_pg(sql: str) -> str:
+    """Convert SQLite parameter markers and non-standard syntax to PostgreSQL."""
+    pg_sql = sql
+    pg_sql = re.sub(r'\bCOLLATE\s+NOCASE\b', '', pg_sql, flags=re.IGNORECASE)
+    pg_sql = re.sub(r'\browid\b', 'id', pg_sql, flags=re.IGNORECASE)
+    pg_sql = pg_sql.replace('?', '%s')
+    return pg_sql
+
+
+class PgConnectionAdapter:
+    """Wrap psycopg2 connection to expose sqlite3-compatible .execute() interface."""
+
+    def __init__(self, raw_conn):
+        import psycopg2.extras
+        self._conn = raw_conn
+        self._cursor = raw_conn.cursor(cursor_factory=psycopg2.extras.RealDictCursor)
+
+    def execute(self, sql: str, params: tuple | list = ()):
+        import psycopg2
+        pg_sql = _convert_sql_for_pg(sql)
+        formatted_params = []
+        for p in params:
+            if isinstance(p, (bytes, bytearray, memoryview)):
+                formatted_params.append(psycopg2.Binary(bytes(p)))
+            else:
+                formatted_params.append(p)
+        self._cursor.execute(pg_sql, formatted_params)
+        return PgCursorAdapter(self._cursor)
+
+    def executemany(self, sql: str, params_list: Sequence[tuple | list]):
+        import psycopg2
+        pg_sql = _convert_sql_for_pg(sql)
+        formatted_list = []
+        for params in params_list:
+            row_params = []
+            for p in params:
+                if isinstance(p, (bytes, bytearray, memoryview)):
+                    row_params.append(psycopg2.Binary(bytes(p)))
+                else:
+                    row_params.append(p)
+            formatted_list.append(row_params)
+        self._cursor.executemany(pg_sql, formatted_list)
+        return PgCursorAdapter(self._cursor)
+
+    def commit(self):
+        self._conn.commit()
+
+    def rollback(self):
+        self._conn.rollback()
+
+    def close(self):
+        try:
+            self._cursor.close()
+        except Exception:
+            pass
+        self._conn.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        if exc_type is not None:
+            self.rollback()
+        else:
+            self.commit()
+
+
 @contextmanager
-def connection() -> Iterator[sqlite3.Connection]:
-    """Open a SQLite connection with foreign keys enabled."""
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-
-    conn = sqlite3.connect(str(DATABASE_PATH), timeout=30)
-    conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA foreign_keys = ON")
-    conn.execute("PRAGMA busy_timeout = 30000")
-
-    try:
-        yield conn
-        conn.commit()
-    except Exception:
-        conn.rollback()
-        raise
-    finally:
-        conn.close()
+def connection():
+    """Open a database connection (Neon Postgres if DATABASE_URL is set, else SQLite)."""
+    if DATABASE_URL:
+        import psycopg2
+        # Clean URL if necessary (handle query params)
+        raw_conn = psycopg2.connect(DATABASE_URL)
+        adapter = PgConnectionAdapter(raw_conn)
+        try:
+            yield adapter
+            adapter.commit()
+        except Exception:
+            adapter.rollback()
+            raise
+        finally:
+            adapter.close()
+    else:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+        conn = sqlite3.connect(str(DATABASE_PATH), timeout=30)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute("PRAGMA busy_timeout = 30000")
+        try:
+            yield conn
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
 
 
 def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
@@ -207,10 +310,84 @@ def initialize_database() -> None:
     """
     Initialize authentication and application tables.
 
-    Existing documents, chunks, conversations and messages
-    are preserved. Legacy records remain unassigned until the
-    first account registers.
+    If DATABASE_URL is configured (Neon PostgreSQL), provisions the schema
+    in PostgreSQL. Otherwise, sets up local SQLite tables and migrations.
     """
+    if DATABASE_URL:
+        import psycopg2
+        logger.info("Initializing Neon PostgreSQL database schema...")
+        raw_conn = psycopg2.connect(DATABASE_URL)
+        try:
+            cur = raw_conn.cursor()
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS users (
+                    id TEXT PRIMARY KEY,
+                    email TEXT NOT NULL UNIQUE,
+                    password_hash TEXT NOT NULL,
+                    display_name TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+
+                CREATE TABLE IF NOT EXISTS sessions (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                    token_hash TEXT NOT NULL UNIQUE,
+                    expires_at TEXT NOT NULL,
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+                CREATE TABLE IF NOT EXISTS documents (
+                    id TEXT PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    sha256 TEXT NOT NULL,
+                    page_count INTEGER NOT NULL,
+                    chunk_count INTEGER NOT NULL,
+                    embedding_model TEXT NOT NULL,
+                    byte_size INTEGER NOT NULL,
+                    uploaded_at TEXT NOT NULL,
+                    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                    storage_key TEXT,
+                    UNIQUE(user_id, sha256)
+                );
+                CREATE INDEX IF NOT EXISTS idx_documents_user ON documents(user_id, uploaded_at DESC);
+
+                CREATE TABLE IF NOT EXISTS chunks (
+                    id SERIAL PRIMARY KEY,
+                    document_id TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+                    page_number INTEGER NOT NULL,
+                    ordinal INTEGER NOT NULL,
+                    text TEXT NOT NULL,
+                    embedding BYTEA NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_chunks_document ON chunks(document_id, ordinal);
+
+                CREATE TABLE IF NOT EXISTS conversations (
+                    id TEXT PRIMARY KEY,
+                    title TEXT NOT NULL DEFAULT 'New conversation',
+                    user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+                    created_at TEXT NOT NULL,
+                    updated_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_conversations_user ON conversations(user_id, updated_at DESC);
+
+                CREATE TABLE IF NOT EXISTS messages (
+                    id TEXT PRIMARY KEY,
+                    conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+                    role TEXT NOT NULL CHECK(role IN ('user', 'assistant')),
+                    content TEXT NOT NULL,
+                    sources TEXT NOT NULL DEFAULT '[]',
+                    created_at TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_messages_conversation ON messages(conversation_id, created_at ASC);
+            """)
+            raw_conn.commit()
+            cur.close()
+            logger.info("Neon PostgreSQL schema is active and verified.")
+        finally:
+            raw_conn.close()
+        return
+
     with connection() as conn:
         conn.executescript(
             """
@@ -708,6 +885,7 @@ def save_document(
     embedding_model: str,
     byte_size: int,
     user_id: str | None = None,
+    storage_key: str | None = None,
 ) -> None:
     if not user_id:
         raise ValueError("user_id is required to save a document.")
@@ -785,9 +963,9 @@ def save_document(
                 """
                 INSERT INTO documents (
                     id, filename, sha256, page_count, chunk_count,
-                    embedding_model, byte_size, uploaded_at, user_id
+                    embedding_model, byte_size, uploaded_at, user_id, storage_key
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     document_id,
@@ -799,6 +977,7 @@ def save_document(
                     byte_size,
                     uploaded_at,
                     user_id,
+                    storage_key,
                 ),
             )
 
@@ -847,7 +1026,15 @@ def delete_document(
     if not user_id:
         return False
 
+    storage_key = None
     with connection() as conn:
+        doc = conn.execute(
+            "SELECT storage_key FROM documents WHERE id = ? AND user_id = ?",
+            (document_id, user_id),
+        ).fetchone()
+        if doc and doc.get("storage_key"):
+            storage_key = doc["storage_key"]
+
         cursor = conn.execute(
             """
             DELETE FROM documents
@@ -855,6 +1042,13 @@ def delete_document(
             """,
             (document_id, user_id),
         )
+
+    if storage_key:
+        try:
+            from .object_storage import delete_file_from_storage
+            delete_file_from_storage(storage_key)
+        except Exception as exc:
+            logger.warning("Could not delete file from object storage: %s", exc)
 
     return cursor.rowcount > 0
 
