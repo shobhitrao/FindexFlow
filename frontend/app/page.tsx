@@ -1487,7 +1487,9 @@ export default function HomePage() {
     return (
       <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-page)" }}>
         <div style={{ textAlign: "center" }}>
-          <img src="/logo.png" alt="FindexFlow" style={{ width: 44, height: 44, marginBottom: 12 }} />
+          <div style={{ width: 52, height: 52, borderRadius: 14, background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12, boxShadow: "0 4px 14px rgba(0, 0, 0, 0.12)", border: "1.5px solid rgba(13, 33, 55, 0.12)", padding: 6 }}>
+            <img src="/logo.png" alt="FindexFlow" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          </div>
           <h2 style={{ fontSize: 16, fontWeight: 800, color: "var(--navy-dark)" }}>FindexFlow</h2>
           <p style={{ color: "var(--text-muted)", fontSize: 13, marginTop: 4 }}>Checking session...</p>
         </div>
@@ -1499,7 +1501,9 @@ export default function HomePage() {
     return (
       <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: "var(--bg-page)" }}>
         <div style={{ maxWidth: 400, width: "100%", background: "var(--bg-card)", padding: 28, borderRadius: 18, border: "1px solid var(--border-card)", boxShadow: "var(--shadow-md)", textAlign: "center" }}>
-          <img src="/logo.png" alt="FindexFlow" style={{ width: 42, height: 42, margin: "0 auto 12px" }} />
+          <div style={{ width: 52, height: 52, borderRadius: 14, background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", margin: "0 auto 12px", boxShadow: "0 4px 14px rgba(0, 0, 0, 0.12)", border: "1.5px solid rgba(13, 33, 55, 0.12)", padding: 6 }}>
+            <img src="/logo.png" alt="FindexFlow" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+          </div>
           <h2 style={{ fontSize: 18, fontWeight: 800, color: "var(--navy-dark)" }}>FindexFlow</h2>
           <p style={{ color: "#dc2626", fontSize: 13, margin: "12px 0 16px", lineHeight: 1.5 }}>{authError || "Session expired."}</p>
           <button onClick={() => window.location.reload()} className="btn-primary" style={{ margin: "0 auto" }}>Try again</button>

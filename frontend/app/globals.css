@@ -3058,9 +3058,15 @@ input:-webkit-autofill:active {
 }
 
 [data-theme="dark"] .bubble-avatar {
-  background: #152238;
-  border-color: #243b5e;
+  background: #ffffff;
+  border-color: rgba(255, 255, 255, 0.35);
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4);
+}
+.chat-bubble-assistant .bubble-avatar,
+[data-theme="dark"] .chat-bubble-assistant .bubble-avatar {
+  background: #ffffff !important;
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
 }
 [data-theme="dark"] .chat-bubble-user .bubble-avatar {
   background: linear-gradient(135deg, #2563eb, #1d4ed8);
