@@ -1086,28 +1086,49 @@ async def chat(
         )
 
         # ----------------------------------------------------
-        # Apply similarity threshold & out-of-domain detection
+        # Smart Fallback & Similarity Threshold
         # ----------------------------------------------------
 
-        effective_min_score = min(request.minimum_score, 0.15)
         top_bm25 = max((item.get("bm25_score", 0.0) for item in candidates), default=0.0)
+        top_sem = max((item.get("score", 0.0) for item in candidates), default=0.0)
+
+        # If a specific document was targeted but has poor relevance,
+        # automatically fallback to searching across all user documents!
+        if request.document_id and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
+            logger.info("Filtered document yielded low relevance. Falling back to library-wide search.")
+            all_candidates = await run_in_threadpool(
+                retrieve,
+                retrieval_query,
+                model=embedding_model,
+                top_k=request.top_k,
+                user_id=user_id,
+                document_id=None,
+            )
+            all_top_bm25 = max((item.get("bm25_score", 0.0) for item in all_candidates), default=0.0)
+            all_top_sem = max((item.get("score", 0.0) for item in all_candidates), default=0.0)
+            if all_top_bm25 > top_bm25 or all_top_sem > top_sem:
+                candidates = all_candidates
+                top_bm25 = all_top_bm25
+                top_sem = all_top_sem
+
+        effective_min_score = min(request.minimum_score, 0.15)
 
         sources = []
         for item in candidates:
             bm = item.get("bm25_score", 0.0)
             sem = item.get("score", 0.0)
-            fused = item.get("fused_score", 0.0)
 
             # Prune noisy distractors when top candidate is a dominant match
             if top_bm25 >= 6.0 and len(sources) >= 1:
                 if bm < top_bm25 * 0.35 and sem < 0.16:
                     continue
 
-            if bm > 0.0 or fused >= 0.02 or sem >= effective_min_score:
+            # A chunk is relevant if it has keyword support or semantic similarity
+            if bm >= 0.5 or sem >= effective_min_score:
                 sources.append(item)
 
         # If candidates have zero keyword match and low semantic score, treat as out-of-domain
-        if sources and all(s.get("bm25_score", 0.0) == 0.0 and s.get("score", 0.0) < 0.20 for s in sources):
+        if sources and all(s.get("bm25_score", 0.0) < 0.5 and s.get("score", 0.0) < 0.18 for s in sources):
             logger.info("Candidates below out-of-domain confidence floor. Treating as no relevant sources.")
             sources = []
 
@@ -1354,25 +1375,46 @@ async def chat_stream(
         document_id=request.document_id,
     )
 
-    effective_min_score = min(request.minimum_score, 0.15)
     top_bm25 = max((item.get("bm25_score", 0.0) for item in candidates), default=0.0)
+    top_sem = max((item.get("score", 0.0) for item in candidates), default=0.0)
+
+    # If a specific document was targeted but has poor relevance,
+    # automatically fallback to searching across all user documents!
+    if request.document_id and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
+        logger.info("Filtered document yielded low relevance. Falling back to library-wide search.")
+        all_candidates = await run_in_threadpool(
+            retrieve,
+            retrieval_query,
+            model=embedding_model,
+            top_k=request.top_k,
+            user_id=user_id,
+            document_id=None,
+        )
+        all_top_bm25 = max((item.get("bm25_score", 0.0) for item in all_candidates), default=0.0)
+        all_top_sem = max((item.get("score", 0.0) for item in all_candidates), default=0.0)
+        if all_top_bm25 > top_bm25 or all_top_sem > top_sem:
+            candidates = all_candidates
+            top_bm25 = all_top_bm25
+            top_sem = all_top_sem
+
+    effective_min_score = min(request.minimum_score, 0.15)
 
     sources = []
     for item in candidates:
         bm = item.get("bm25_score", 0.0)
         sem = item.get("score", 0.0)
-        fused = item.get("fused_score", 0.0)
 
         # Prune noisy distractors when top candidate is a dominant match
         if top_bm25 >= 6.0 and len(sources) >= 1:
             if bm < top_bm25 * 0.35 and sem < 0.16:
                 continue
 
-        if bm > 0.0 or fused >= 0.02 or sem >= effective_min_score:
+        # A chunk is relevant if it has keyword support or semantic similarity
+        if bm >= 0.5 or sem >= effective_min_score:
             sources.append(item)
 
     # Filter out spurious candidates when no semantic and no keyword match exists
-    if sources and all(s.get("bm25_score", 0.0) == 0.0 and s.get("score", 0.0) < 0.20 for s in sources):
+    if sources and all(s.get("bm25_score", 0.0) < 0.5 and s.get("score", 0.0) < 0.18 for s in sources):
         logger.info("Candidates below out-of-domain confidence floor. Treating as no relevant sources.")
         sources = []
 

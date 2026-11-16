@@ -39,6 +39,7 @@ RULES:
 
 3. Clean Markdown Structure:
    - Structure your response cleanly with clear headings (###), bullet points, and code blocks for SQL statements or syntax.
+   - When presenting code or syntax inside tables, use simple single backtick inline code `code` — NEVER put multi-line code blocks or <br> tags inside markdown table cells.
    - Answer directly once. Do NOT add redundant "In summary", "Summary of commands", or repetitive lists at the end.
 
 4. NO Trailing Reference List:
@@ -48,7 +49,7 @@ RULES:
 5. Completeness & Supplementary Knowledge:
    - If the uploaded document answers the question, focus on the document's facts and examples.
    - If supplementary context is helpful, provide it briefly under a "**Supplementary Knowledge**" subheading at the very end.
-   - If the documents do not contain the answer, state clearly:
+   - If and ONLY if the documents do not contain the answer, state clearly:
      "I could not find the answer in the uploaded documents."
      and then provide an answer using general knowledge.
 
@@ -584,7 +585,8 @@ INSTRUCTIONS:
 2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax), prioritize that exact section. Do not confuse it with peripheral sections like general overviews or data types.
 3. Use inline citations like [1] or [2] for factual statements from the sources.
 4. Do NOT output a "Reference:" or "Sources:" list at the end.
-5. Do NOT include redundant summary repetitions at the end."""
+5. Do NOT include redundant summary repetitions at the end.
+6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
     else:
         user_content = f"""USER QUESTION:
 {question}
@@ -767,7 +769,8 @@ INSTRUCTIONS:
 2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax), prioritize that exact section. Do not confuse it with peripheral sections like general overviews or data types.
 3. Use inline citations like [1] or [2] for factual statements from the sources.
 4. Do NOT output a "Reference:" or "Sources:" list at the end.
-5. Do NOT include redundant summary repetitions at the end."""
+5. Do NOT include redundant summary repetitions at the end.
+6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
     else:
         user_content = f"""USER QUESTION:
 {question}

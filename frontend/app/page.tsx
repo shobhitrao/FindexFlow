@@ -1043,6 +1043,7 @@ export default function HomePage() {
 
     let added = 0;
     let skipped = 0;
+    let lastUploadedDocId: string | null = null;
 
     for (const file of files) {
       const form = new FormData();
@@ -1068,12 +1069,19 @@ export default function HomePage() {
         } else {
           added += 1;
         }
+
+        if (data.document?.id) {
+          lastUploadedDocId = data.document.id;
+        }
       } catch (e) {
         setError(file.name + ": " + (e instanceof Error ? e.message : "Upload failed."));
       }
     }
 
     await refresh();
+    if (lastUploadedDocId) {
+      setSelectedDocId(lastUploadedDocId);
+    }
     if (added || skipped) {
       setNotice(
         added +
@@ -2484,11 +2492,11 @@ export default function HomePage() {
                 {selectedDoc && (
                   <div
                     className="composer-filter-chip"
-                    title="Click to remove filter and search all documents"
+                    title="Searching only inside this document. Click ✕ to search all documents."
                     onClick={() => setSelectedDocId(null)}
                   >
-                    <span>📄 {selectedDoc.filename.length > 20 ? selectedDoc.filename.slice(0, 18) + "…" : selectedDoc.filename}</span>
-                    <span className="filter-chip-close">✕</span>
+                    <span>Filter: 📄 {selectedDoc.filename.length > 20 ? selectedDoc.filename.slice(0, 18) + "…" : selectedDoc.filename}</span>
+                    <span className="filter-chip-close">✕ (All Docs)</span>
                   </div>
                 )}
               </div>
