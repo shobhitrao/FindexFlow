@@ -60,6 +60,13 @@ RULES:
 7. Strict Document Fidelity & Zero Hallucination:
    - When answering from document sources, include ONLY the commands, syntax, data types, and options that appear in the provided text.
    - NEVER invent or inject external commands (such as VACUUM, ANALYZE, etc.) into the document-based answer.
+
+8. Exhaustive Multi-Page Section Delivery (Never Truncate Cheat Sheets / Summaries):
+   - When a user asks about a "Cheat Sheet", "Revision Sheet", "Summary", "Notes", or a numbered/named section (e.g., "What is One-Page Revision Cheat Sheet?", "Explain Section 28"):
+     a) NEVER merely provide a high-level meta-description explaining what the sheet is! The user is asking for the ACTUAL CONTENT of the sheet.
+     b) Sections and cheat sheets often span across consecutive pages without repeating the heading (for instance, Section 28 starts on Page 16 with CRUD, DDL, DML, DQL and CONTINUES seamlessly on Page 17 with Constraints, Filtering, Sorting, Grouping, Having, Joins, Set Operations, Subqueries, Views, Extras, and Example query).
+     c) You MUST extract and output the COMPLETE contents across ALL continuing pages (Page 16 AND Page 17). Include every single category, rule, keyword, and example query provided in the sources.
+     d) NEVER stop after the first few lines (e.g. stopping after DQL is strictly forbidden). Provide the complete, exhaustive reference!
 """
 
 
@@ -543,6 +550,8 @@ def generate_answer(
     # --------------------------------------------------------
 
     context_parts: list[str] = []
+    prev_filename = None
+    prev_page = None
 
     for source in sources:
 
@@ -565,13 +574,32 @@ def generate_answer(
             "Unknown",
         )
 
+        is_cont = bool(source.get("is_continuation", False))
+        if not is_cont and prev_filename == filename and isinstance(page, int) and isinstance(prev_page, int) and page == prev_page + 1:
+            is_cont = True
+
+        if is_cont and prev_page is not None:
+            header = (
+                f"SOURCE [{source_number}] (CONTINUATION OF PRECEDING PAGE {prev_page})\n"
+                f"Filename: {filename}\n"
+                f"Page: {page}\n"
+                f"NOTE: This source directly continues the ongoing topic/section from Page {prev_page}. "
+                f"All categories, clauses, constraints, queries, and examples here belong to that same ongoing section!"
+            )
+        else:
+            header = (
+                f"SOURCE [{source_number}]\n"
+                f"Filename: {filename}\n"
+                f"Page: {page}"
+            )
+
         context_parts.append(
-            f"SOURCE [{source_number}]\n"
-            f"Filename: {filename}\n"
-            f"Page: {page}\n\n"
+            f"{header}\n\n"
             f"CONTENT:\n"
             f"{text.strip()}"
         )
+        prev_filename = filename
+        prev_page = page if isinstance(page, int) else None
 
     if context_parts:
         context = "\n\n".join(context_parts)
@@ -582,13 +610,13 @@ NUMBERED DOCUMENT SOURCES:
 {context}
 
 INSTRUCTIONS:
-1. Provide a direct, well-structured answer to the user question.
-2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax), prioritize that exact section. Do not confuse it with peripheral sections like general overviews or data types.
-3. Use inline citations like [1] or [2] for factual statements from the sources.
-4. Do NOT output a "Reference:" or "Sources:" list at the end.
-5. Do NOT include redundant summary repetitions at the end.
-6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells.
-7. When multiple sources or continuing sequential pages are provided, synthesize and include all relevant content, commands, and categories from ALL sources so no part of the section is truncated or omitted."""
+1. Provide a direct, well-structured, and comprehensive answer to the user question.
+2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
+3. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
+4. Use inline citations like [1] or [2] for factual statements from the sources.
+5. Do NOT output a "Reference:" or "Sources:" list at the end.
+6. Do NOT include redundant summary repetitions at the end.
+7. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
     else:
         user_content = f"""USER QUESTION:
 {question}
@@ -745,6 +773,9 @@ def generate_answer_stream(
         raise RuntimeError("Ollama model name cannot be empty.")
 
     context_parts: list[str] = []
+    prev_filename = None
+    prev_page = None
+
     for source in sources:
         if not isinstance(source, dict):
             continue
@@ -754,9 +785,31 @@ def generate_answer_stream(
         source_number = len(context_parts) + 1
         filename = str(source.get("filename", "Unknown file"))
         page = source.get("page_number", "Unknown")
+
+        is_cont = bool(source.get("is_continuation", False))
+        if not is_cont and prev_filename == filename and isinstance(page, int) and isinstance(prev_page, int) and page == prev_page + 1:
+            is_cont = True
+
+        if is_cont and prev_page is not None:
+            header = (
+                f"SOURCE [{source_number}] (CONTINUATION OF PRECEDING PAGE {prev_page})\n"
+                f"Filename: {filename}\n"
+                f"Page: {page}\n"
+                f"NOTE: This source directly continues the ongoing topic/section from Page {prev_page}. "
+                f"All categories, clauses, constraints, queries, and examples here belong to that same ongoing section!"
+            )
+        else:
+            header = (
+                f"SOURCE [{source_number}]\n"
+                f"Filename: {filename}\n"
+                f"Page: {page}"
+            )
+
         context_parts.append(
-            f"SOURCE [{source_number}]\nFilename: {filename}\nPage: {page}\n\nCONTENT:\n{text.strip()}"
+            f"{header}\n\nCONTENT:\n{text.strip()}"
         )
+        prev_filename = filename
+        prev_page = page if isinstance(page, int) else None
 
     if context_parts:
         context = "\n\n".join(context_parts)
@@ -767,13 +820,13 @@ NUMBERED DOCUMENT SOURCES:
 {context}
 
 INSTRUCTIONS:
-1. Provide a direct, well-structured answer to the user question.
-2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax), prioritize that exact section. Do not confuse it with peripheral sections like general overviews or data types.
-3. Use inline citations like [1] or [2] for factual statements from the sources.
-4. Do NOT output a "Reference:" or "Sources:" list at the end.
-5. Do NOT include redundant summary repetitions at the end.
-6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells.
-7. When multiple sources or continuing sequential pages are provided, synthesize and include all relevant content, commands, and categories from ALL sources so no part of the section is truncated or omitted."""
+1. Provide a direct, well-structured, and comprehensive answer to the user question.
+2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
+3. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
+4. Use inline citations like [1] or [2] for factual statements from the sources.
+5. Do NOT output a "Reference:" or "Sources:" list at the end.
+6. Do NOT include redundant summary repetitions at the end.
+7. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
     else:
         user_content = f"""USER QUESTION:
 {question}

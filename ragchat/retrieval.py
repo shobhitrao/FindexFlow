@@ -413,11 +413,13 @@ def retrieve(
         prim_page = int(primary_row["page_number"])
         next_page = prim_page + 1
 
-        has_next_page = any(
-            candidate_rows[p]["filename"] == prim_fname and
-            int(candidate_rows[p]["page_number"]) == next_page
-            for p in final_positions
-        )
+        has_next_page = False
+        for pos in final_positions:
+            if candidate_rows[pos]["filename"] == prim_fname and int(candidate_rows[pos]["page_number"]) == next_page:
+                has_next_page = True
+                continuation_idx_set.add(pos)
+                break
+
         if not has_next_page:
             for c_idx, c_row in enumerate(candidate_rows):
                 if c_row["filename"] == prim_fname and int(c_row["page_number"]) == next_page:
@@ -436,7 +438,7 @@ def retrieve(
 
     results: list[dict[str, Any]] = []
 
-    for position in final_positions:
+    for i, position in enumerate(final_positions):
 
         row = candidate_rows[int(position)]
 
@@ -444,7 +446,11 @@ def retrieve(
             candidate_semantic_scores[int(position)]
         )
 
-        is_cont = position in continuation_idx_set
+        is_cont = position in continuation_idx_set or any(
+            candidate_rows[int(p)]["filename"] == row["filename"] and
+            int(candidate_rows[int(p)]["page_number"]) + 1 == int(row["page_number"])
+            for p in final_positions[:i]
+        )
 
         results.append(
             {

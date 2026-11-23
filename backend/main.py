@@ -1130,6 +1130,7 @@ async def chat(
 
             # A chunk is relevant if it has keyword support, semantic similarity, or is sequential continuation
             if is_cont or bm >= 0.5 or sem >= effective_min_score:
+                item["is_continuation"] = is_cont
                 sources.append(item)
 
         # If candidates have zero keyword match and low semantic score, treat as out-of-domain
@@ -1421,6 +1422,7 @@ async def chat_stream(
 
         # A chunk is relevant if it has keyword support, semantic similarity, or is sequential continuation
         if is_cont or bm >= 0.5 or sem >= effective_min_score:
+            item["is_continuation"] = is_cont
             sources.append(item)
 
     # Filter out spurious candidates when no semantic and no keyword match exists
@@ -1434,6 +1436,7 @@ async def chat_stream(
             "page_number": int(s.get("page_number", 1)),
             "text": str(s.get("text", "")),
             "score": float(s.get("score", 0.0)),
+            "is_continuation": bool(s.get("is_continuation", False)),
         }
         for s in sources
     ]
