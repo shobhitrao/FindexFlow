@@ -399,31 +399,37 @@ function FormattedMessage({ content, sources }: { content: string; sources?: Sou
       continue;
     }
 
-    // 5. Headings
-    if (trimmed.startsWith("### ")) {
-      elements.push(
-        <h3 key={`h3-${i}`} className="formatted-h3">
-          {renderInlineFormatting(trimmed.slice(4), sources)}
-        </h3>
-      );
-      i++;
-      continue;
-    }
-    if (trimmed.startsWith("## ")) {
-      elements.push(
-        <h2 key={`h2-${i}`} className="formatted-h2">
-          {renderInlineFormatting(trimmed.slice(3), sources)}
-        </h2>
-      );
-      i++;
-      continue;
-    }
-    if (trimmed.startsWith("# ")) {
-      elements.push(
-        <h1 key={`h1-${i}`} className="formatted-h1">
-          {renderInlineFormatting(trimmed.slice(2), sources)}
-        </h1>
-      );
+    // 5. Headings (#, ##, ###, ####, #####, ######)
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const headingText = headingMatch[2].trim();
+      if (level === 1) {
+        elements.push(
+          <h1 key={`h1-${i}`} className="formatted-h1">
+            {renderInlineFormatting(headingText, sources)}
+          </h1>
+        );
+      } else if (level === 2) {
+        elements.push(
+          <h2 key={`h2-${i}`} className="formatted-h2">
+            {renderInlineFormatting(headingText, sources)}
+          </h2>
+        );
+      } else if (level === 3) {
+        elements.push(
+          <h3 key={`h3-${i}`} className="formatted-h3">
+            {renderInlineFormatting(headingText, sources)}
+          </h3>
+        );
+      } else {
+        // level 4, 5, 6 (e.g. #### Why Use Views?)
+        elements.push(
+          <h4 key={`h4-${i}`} className="formatted-h4">
+            {renderInlineFormatting(headingText, sources)}
+          </h4>
+        );
+      }
       i++;
       continue;
     }

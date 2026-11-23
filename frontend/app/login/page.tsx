@@ -19,9 +19,15 @@ export default function LoginPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const [rememberMe, setRememberMe] = useState(true);
 
   useEffect(() => {
     if (typeof window !== "undefined") {
+      const savedEmail = localStorage.getItem("findexflow_remember_email");
+      if (savedEmail) {
+        setEmail(savedEmail);
+        setRememberMe(true);
+      }
       const savedTheme = localStorage.getItem("findexflow_theme");
       if (savedTheme === "dark" || savedTheme === "light") {
         setTheme(savedTheme);
@@ -124,6 +130,14 @@ export default function LoginPage() {
             ? data.detail
             : "Authentication failed. Please try again."
         );
+      }
+
+      if (typeof window !== "undefined") {
+        if (rememberMe && email) {
+          localStorage.setItem("findexflow_remember_email", email.trim());
+        } else {
+          localStorage.removeItem("findexflow_remember_email");
+        }
       }
 
       window.location.replace("/");
@@ -293,7 +307,7 @@ export default function LoginPage() {
             : "Enter your registered email to set a new password."}
         </p>
 
-        <form onSubmit={handleSubmit} style={styles.form}>
+        <form onSubmit={handleSubmit} method="POST" style={styles.form}>
           {notice && (
             <div
               role="status"
@@ -310,9 +324,11 @@ export default function LoginPage() {
           )}
 
           {mode === "register" && (
-            <label style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+            <label htmlFor="name" style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
               Full name
               <input
+                id="name"
+                name="name"
                 style={{
                   ...styles.input,
                   background: isDark ? "#172235" : "#fff",
@@ -331,9 +347,11 @@ export default function LoginPage() {
             </label>
           )}
 
-          <label style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+          <label htmlFor="email" style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
             Email address
             <input
+              id="email"
+              name="email"
               style={{
                 ...styles.input,
                 background: isDark ? "#172235" : "#fff",
@@ -351,9 +369,9 @@ export default function LoginPage() {
 
           <div style={{ display: "grid", gap: "8px" }}>
             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}>
-              <span style={{ fontSize: "13px", fontWeight: 600, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+              <label htmlFor="password" style={{ fontSize: "13px", fontWeight: 600, color: isDark ? "#f1f5f9" : "#0d2137", margin: 0, cursor: "pointer" }}>
                 {mode === "forgot" ? "New password" : "Password"}
-              </span>
+              </label>
               {mode === "login" && (
                 <button
                   type="button"
@@ -388,6 +406,8 @@ export default function LoginPage() {
 
             <div style={{ position: "relative", width: "100%" }}>
               <input
+                id="password"
+                name="password"
                 style={{
                   ...styles.input,
                   background: isDark ? "#172235" : "#fff",
@@ -475,10 +495,12 @@ export default function LoginPage() {
           </div>
 
           {mode === "forgot" && (
-            <label style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
+            <label htmlFor="confirmPassword" style={{ ...styles.label, color: isDark ? "#f1f5f9" : "#0d2137" }}>
               Confirm new password
               <div style={{ position: "relative", width: "100%" }}>
                 <input
+                  id="confirmPassword"
+                  name="confirmPassword"
                   style={{
                     ...styles.input,
                     background: isDark ? "#172235" : "#fff",
@@ -561,6 +583,36 @@ export default function LoginPage() {
                   )}
                 </button>
               </div>
+            </label>
+          )}
+
+          {mode === "login" && (
+            <label
+              style={{
+                display: "flex",
+                alignItems: "center",
+                gap: "8px",
+                fontSize: "13px",
+                cursor: "pointer",
+                color: isDark ? "#94a3b8" : "#475569",
+                userSelect: "none",
+                margin: "4px 0",
+              }}
+            >
+              <input
+                type="checkbox"
+                name="remember"
+                id="remember"
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
+                style={{
+                  width: "16px",
+                  height: "16px",
+                  accentColor: "#2563eb",
+                  cursor: "pointer",
+                }}
+              />
+              Remember me on this device
             </label>
           )}
 

@@ -1877,6 +1877,14 @@ input:-webkit-autofill:active {
   line-height: 1.4;
 }
 
+.formatted-h4 {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #1e293b;
+  margin: 12px 0 6px;
+  line-height: 1.4;
+}
+
 /* Tables */
 .table-wrapper {
   overflow-x: auto;
@@ -3179,7 +3187,8 @@ input:-webkit-autofill:active {
 }
 [data-theme="dark"] .formatted-h1,
 [data-theme="dark"] .formatted-h2,
-[data-theme="dark"] .formatted-h3 {
+[data-theme="dark"] .formatted-h3,
+[data-theme="dark"] .formatted-h4 {
   color: #f8fafc;
 }
 [data-theme="dark"] .table-wrapper {

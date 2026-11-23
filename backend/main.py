@@ -82,7 +82,7 @@ logger = logging.getLogger("findexflow")
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 SESSION_COOKIE_NAME = "findexflow_session"
-SESSION_HOURS = int(os.getenv("SESSION_HOURS", "24"))
+SESSION_HOURS = int(os.getenv("SESSION_HOURS", "720"))  # Default: 30 days persistent session
 SESSION_MAX_AGE = SESSION_HOURS * 60 * 60
 
 COOKIE_SECURE = (
