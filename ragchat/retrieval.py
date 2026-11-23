@@ -399,18 +399,52 @@ def retrieve(
                 selected_positions.append(int(pos))
 
     # --------------------------------------------------------
+    # Sequential Continuation Inclusion:
+    # If a high-confidence match is selected on (filename, page P),
+    # ensure its immediate sequential continuation page (filename, page P + 1)
+    # is included so multi-page tables, cheat-sheets, or sections are never truncated.
+    # --------------------------------------------------------
+    final_positions: list[int] = list(selected_positions)
+    continuation_idx_set: set[int] = set()
+
+    if selected_positions and (top_bm25 >= 2.5 or (candidate_semantic_scores[selected_positions[0]] >= 0.20)):
+        primary_row = candidate_rows[selected_positions[0]]
+        prim_fname = primary_row["filename"]
+        prim_page = int(primary_row["page_number"])
+        next_page = prim_page + 1
+
+        has_next_page = any(
+            candidate_rows[p]["filename"] == prim_fname and
+            int(candidate_rows[p]["page_number"]) == next_page
+            for p in final_positions
+        )
+        if not has_next_page:
+            for c_idx, c_row in enumerate(candidate_rows):
+                if c_row["filename"] == prim_fname and int(c_row["page_number"]) == next_page:
+                    final_positions.insert(1, c_idx)
+                    continuation_idx_set.add(c_idx)
+                    logger.info(
+                        "Included sequential continuation chunk | file=%s | page=%d",
+                        prim_fname,
+                        next_page,
+                    )
+                    break
+
+    # --------------------------------------------------------
     # Prepare results
     # --------------------------------------------------------
 
     results: list[dict[str, Any]] = []
 
-    for position in selected_positions:
+    for position in final_positions:
 
         row = candidate_rows[int(position)]
 
         semantic_score = float(
             candidate_semantic_scores[int(position)]
         )
+
+        is_cont = position in continuation_idx_set
 
         results.append(
             {
@@ -420,6 +454,7 @@ def retrieve(
                 "score": semantic_score,
                 "bm25_score": float(effective_keyword_scores[int(position)]),
                 "fused_score": float(fused_scores[int(position)]),
+                "is_continuation": is_cont,
             }
         )
 

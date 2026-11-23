@@ -46,7 +46,8 @@ RULES:
    - NEVER generate a "Reference:", "References:", "Sources:", or "Bibliography:" list at the bottom of your answer.
    - The user interface already displays and links all document sources and page citations separately. Only use inline citations like [1] in the body.
 
-5. Completeness & Supplementary Knowledge:
+5. Completeness Across All Sources & Multi-Page Spans:
+   - When the requested topic or section spans across multiple source pages (e.g. continuing from one page to the next), synthesize and present the complete information across ALL provided sources — never truncate or stop early after only the first page.
    - If the uploaded document answers the question, focus on the document's facts and examples.
    - If supplementary context is helpful, provide it briefly under a "**Supplementary Knowledge**" subheading at the very end.
    - If and ONLY if the documents do not contain the answer, state clearly:
@@ -586,7 +587,8 @@ INSTRUCTIONS:
 3. Use inline citations like [1] or [2] for factual statements from the sources.
 4. Do NOT output a "Reference:" or "Sources:" list at the end.
 5. Do NOT include redundant summary repetitions at the end.
-6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
+6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells.
+7. When multiple sources or continuing sequential pages are provided, synthesize and include all relevant content, commands, and categories from ALL sources so no part of the section is truncated or omitted."""
     else:
         user_content = f"""USER QUESTION:
 {question}
@@ -770,7 +772,8 @@ INSTRUCTIONS:
 3. Use inline citations like [1] or [2] for factual statements from the sources.
 4. Do NOT output a "Reference:" or "Sources:" list at the end.
 5. Do NOT include redundant summary repetitions at the end.
-6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
+6. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells.
+7. When multiple sources or continuing sequential pages are provided, synthesize and include all relevant content, commands, and categories from ALL sources so no part of the section is truncated or omitted."""
     else:
         user_content = f"""USER QUESTION:
 {question}

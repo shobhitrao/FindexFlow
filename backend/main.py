@@ -1117,14 +1117,19 @@ async def chat(
         for item in candidates:
             bm = item.get("bm25_score", 0.0)
             sem = item.get("score", 0.0)
+            is_cont = item.get("is_continuation", False) or any(
+                item.get("filename") == s.get("filename") and
+                item.get("page_number") == s.get("page_number", 0) + 1
+                for s in sources
+            )
 
-            # Prune noisy distractors when top candidate is a dominant match
-            if top_bm25 >= 6.0 and len(sources) >= 1:
+            # Prune noisy distractors when top candidate is a dominant match (never prune sequential continuation)
+            if top_bm25 >= 6.0 and len(sources) >= 1 and not is_cont:
                 if bm < top_bm25 * 0.35 and sem < 0.16:
                     continue
 
-            # A chunk is relevant if it has keyword support or semantic similarity
-            if bm >= 0.5 or sem >= effective_min_score:
+            # A chunk is relevant if it has keyword support, semantic similarity, or is sequential continuation
+            if is_cont or bm >= 0.5 or sem >= effective_min_score:
                 sources.append(item)
 
         # If candidates have zero keyword match and low semantic score, treat as out-of-domain
@@ -1403,14 +1408,19 @@ async def chat_stream(
     for item in candidates:
         bm = item.get("bm25_score", 0.0)
         sem = item.get("score", 0.0)
+        is_cont = item.get("is_continuation", False) or any(
+            item.get("filename") == s.get("filename") and
+            item.get("page_number") == s.get("page_number", 0) + 1
+            for s in sources
+        )
 
-        # Prune noisy distractors when top candidate is a dominant match
-        if top_bm25 >= 6.0 and len(sources) >= 1:
+        # Prune noisy distractors when top candidate is a dominant match (never prune sequential continuation)
+        if top_bm25 >= 6.0 and len(sources) >= 1 and not is_cont:
             if bm < top_bm25 * 0.35 and sem < 0.16:
                 continue
 
-        # A chunk is relevant if it has keyword support or semantic similarity
-        if bm >= 0.5 or sem >= effective_min_score:
+        # A chunk is relevant if it has keyword support, semantic similarity, or is sequential continuation
+        if is_cont or bm >= 0.5 or sem >= effective_min_score:
             sources.append(item)
 
     # Filter out spurious candidates when no semantic and no keyword match exists
