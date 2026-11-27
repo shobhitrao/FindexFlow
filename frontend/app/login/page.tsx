@@ -210,7 +210,7 @@ export default function LoginPage() {
           borderColor: isDark ? "#24344d" : "#e8e5dc",
           boxShadow: isDark
             ? "0 20px 60px rgba(0, 0, 0, 0.6)"
-            : "0 18px 60px rgba(13, 33, 55, 0.08)",
+            : "0 24px 60px -10px rgba(12, 35, 64, 0.16), 0 10px 24px -4px rgba(12, 35, 64, 0.08), 0 0 1px rgba(12, 35, 64, 0.12)",
         }}
       >
         <div style={styles.logo}>
