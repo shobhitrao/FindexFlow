@@ -1,4 +1,11 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/ingest.py
+
+Multi-format document ingestion pipeline (PDF, DOCX, TXT, MD) for FindexFlow.
+"""
+
 from __future__ import annotations
 
 import uuid

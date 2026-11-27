@@ -1,3 +1,11 @@
+/**
+ * FindexFlow - AI Knowledge Workspace
+ * frontend/app/page.tsx
+ *
+ * Core interactive chat, document management, and live citations interface.
+ * https://findexflow.app
+ */
+
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";

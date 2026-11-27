@@ -1,4 +1,11 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/retrieval.py
+
+Hybrid Reciprocal Rank Fusion (RRF) retrieval engine combining semantic embeddings and BM25.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -15,7 +22,7 @@ from .embeddings import encode_query
 from .storage import get_all_chunks
 
 
-logger = logging.getLogger("rag_chatbot")
+logger = logging.getLogger("findexflow")
 
 
 # Reciprocal Rank Fusion constant calibrated for focused corpora.

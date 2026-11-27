@@ -1,4 +1,11 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/config.py
+
+Configuration constants, environment loading, and model parameters for FindexFlow.
+"""
+
 from __future__ import annotations
 
 import os
@@ -20,7 +27,7 @@ DATA_DIR = Path(os.getenv("DATA_DIR", str(BACKEND_DIR / "data")))
 if not DATA_DIR.exists() and (PROJECT_DIR / "data").exists():
     DATA_DIR = PROJECT_DIR / "data"
 DATA_DIR.mkdir(parents=True, exist_ok=True)
-DATABASE_PATH = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "rag_chatbot.sqlite3")))
+DATABASE_PATH = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "findexflow.sqlite3")))
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 # Neon Object Storage settings (S3-compatible)

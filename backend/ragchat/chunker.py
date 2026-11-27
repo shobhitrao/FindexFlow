@@ -1,4 +1,11 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/chunker.py
+
+Document chunking engine for FindexFlow.
+"""
+
 from __future__ import annotations
 
 import logging
@@ -6,7 +13,7 @@ import logging
 from .config import CHUNK_OVERLAP_TOKENS, CHUNK_TOKEN_LIMIT
 
 
-logger = logging.getLogger("rag_chatbot")
+logger = logging.getLogger("findexflow")
 
 
 def _split_text(text: str, tokenizer=None) -> list[str]:

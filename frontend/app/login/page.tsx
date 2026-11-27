@@ -1,3 +1,11 @@
+/**
+ * FindexFlow - AI Knowledge Workspace
+ * frontend/app/login/page.tsx
+ *
+ * Authentication interface for FindexFlow (Sign In, Sign Up, and Password Reset).
+ * https://findexflow.app
+ */
+
 "use client";
 
 import { useEffect, useState } from "react";

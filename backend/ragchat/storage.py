@@ -1,3 +1,10 @@
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/storage.py
+
+Database layer for FindexFlow supporting Neon PostgreSQL and SQLite fallback.
+"""
+
 from __future__ import annotations
 
 import hashlib
@@ -17,7 +24,7 @@ from pwdlib import PasswordHash
 
 from .config import DATA_DIR, DATABASE_PATH, DATABASE_URL
 
-logger = logging.getLogger("ragchat.storage")
+logger = logging.getLogger("findexflow.storage")
 password_hash = PasswordHash.recommended()
 
 

@@ -1,4 +1,11 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/generator.py
+
+LLM response generator and token streaming engine for FindexFlow.
+"""
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -13,7 +20,7 @@ import requests
 from .config import OLLAMA_BASE_URL, OLLAMA_MODEL_NAME
 
 
-logger = logging.getLogger("rag_chatbot")
+logger = logging.getLogger("findexflow")
 
 NO_ANSWER = "I could not find the answer in the uploaded documents."
 

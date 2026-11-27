@@ -1,3 +1,10 @@
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/document_loader.py
+
+Unified document pagination and text extraction for FindexFlow.
+"""
+
 from __future__ import annotations
 
 import io

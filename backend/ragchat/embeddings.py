@@ -1,4 +1,11 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/ragchat/embeddings.py
+
+SentenceTransformers embedding pipeline for FindexFlow.
+"""
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -13,7 +20,7 @@ import numpy as np
 if TYPE_CHECKING:
     from sentence_transformers import SentenceTransformer
 
-logger = logging.getLogger("rag_chatbot")
+logger = logging.getLogger("findexflow")
 
 
 _STOP_WORDS = {

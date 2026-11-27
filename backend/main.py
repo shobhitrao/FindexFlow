@@ -1,4 +1,12 @@
 
+"""
+FindexFlow - AI Knowledge Workspace
+backend/main.py
+
+FastAPI application server powering FindexFlow document intelligence,
+hybrid vector search, and token-by-token streaming chat.
+"""
+
 from __future__ import annotations
 
 import json
@@ -201,7 +209,7 @@ async def lifespan(_: FastAPI):
 
 app = FastAPI(
     title="FindexFlow API",
-    description="Secure, local-first PDF retrieval and chat API.",
+    description="FindexFlow - Private, Grounded AI Document Intelligence & Knowledge Workspace API.",
     version="0.3.0",
     lifespan=lifespan,
 )
