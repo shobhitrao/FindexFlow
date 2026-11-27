@@ -2414,6 +2414,56 @@ input:-webkit-autofill:active {
   color: var(--navy-dark);
 }
 
+/* Document Library Format Filter Pills */
+.doc-filter-pill {
+  padding: 6px 14px;
+  border-radius: 9px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.2s cubic-bezier(0.34, 1.56, 0.64, 1);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  letter-spacing: 0.03em;
+}
+
+.doc-filter-pill:hover {
+  background: rgba(99, 102, 241, 0.1);
+  color: var(--text-primary);
+  border-color: rgba(99, 102, 241, 0.35);
+  transform: translateY(-1px);
+}
+
+.doc-filter-pill-active {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border-color: #3b82f6 !important;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.4) !important;
+}
+
+[data-theme="dark"] .doc-filter-pill {
+  background: #172235;
+  color: #94a3b8;
+  border-color: #24344d;
+}
+
+[data-theme="dark"] .doc-filter-pill:hover {
+  background: rgba(99, 102, 241, 0.2);
+  color: #f8fafc;
+  border-color: rgba(99, 102, 241, 0.45);
+}
+
+[data-theme="dark"] .doc-filter-pill-active {
+  background: #4f46e5 !important;
+  color: #ffffff !important;
+  border-color: #6366f1 !important;
+  box-shadow: 0 4px 18px rgba(99, 102, 241, 0.55) !important;
+}
+
 /* SETTINGS MODAL STYLING */
 .settings-tabs {
   display: flex;

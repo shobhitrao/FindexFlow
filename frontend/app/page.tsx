@@ -2658,18 +2658,8 @@ export default function HomePage() {
                     <button
                       key={fmt}
                       type="button"
+                      className={`doc-filter-pill ${docFormatFilter === fmt ? "doc-filter-pill-active" : ""}`}
                       onClick={() => setDocFormatFilter(fmt)}
-                      style={{
-                        padding: "6px 12px",
-                        borderRadius: 8,
-                        fontSize: 12,
-                        fontWeight: 600,
-                        border: "1px solid var(--border-subtle)",
-                        cursor: "pointer",
-                        background: docFormatFilter === fmt ? "var(--navy-dark)" : "var(--bg-card)",
-                        color: docFormatFilter === fmt ? "#ffffff" : "var(--text-secondary)",
-                        transition: "all 0.15s ease",
-                      }}
                     >
                       {fmt.toUpperCase()}
                     </button>
