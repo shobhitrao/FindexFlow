@@ -1654,6 +1654,164 @@ input:-webkit-autofill:active {
   border: 1px solid rgba(16, 185, 129, 0.2);
 }
 
+.ungrounded-pill-tag {
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(245, 158, 11, 0.12);
+  color: #d97706;
+  padding: 2px 8px;
+  border-radius: 9999px;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  letter-spacing: 0.2px;
+}
+
+[data-theme="dark"] .ungrounded-pill-tag {
+  background: rgba(245, 158, 11, 0.16);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.35);
+  box-shadow: 0 0 10px rgba(245, 158, 11, 0.2);
+}
+
+/* ==========================================================
+   NOT FOUND IN UPLOADED DOCUMENTS HIGHLIGHT CARD
+========================================================== */
+.not-found-highlight-card {
+  margin: 12px 0 16px 0;
+  padding: 16px 20px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #fffbeb 0%, #fef3c7 100%);
+  border: 1px solid #fde68a;
+  box-shadow: 0 4px 18px rgba(245, 158, 11, 0.12), 0 1px 3px rgba(0, 0, 0, 0.05);
+  transition: all 0.25s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.not-found-highlight-card::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 4px;
+  height: 100%;
+  background: linear-gradient(180deg, #f59e0b 0%, #d97706 100%);
+}
+
+.not-found-card-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 10px;
+}
+
+.not-found-icon-pulse {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: rgba(245, 158, 11, 0.18);
+  color: #d97706;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.not-found-card-text {
+  flex: 1;
+}
+
+.not-found-tag {
+  display: inline-block;
+  font-size: 9.5px;
+  font-weight: 800;
+  letter-spacing: 0.8px;
+  color: #b45309;
+  text-transform: uppercase;
+  margin-bottom: 2px;
+}
+
+.not-found-main-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  color: #78350f;
+  margin: 0;
+  line-height: 1.35;
+}
+
+.not-found-subtext {
+  font-size: 13px;
+  color: #92400e;
+  line-height: 1.5;
+  margin: 0 0 12px 0;
+}
+
+.not-found-tips {
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px dashed rgba(245, 158, 11, 0.3);
+  border-radius: 10px;
+  padding: 10px 14px;
+}
+
+.not-found-tips-title {
+  display: block;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #92400e;
+  margin-bottom: 6px;
+}
+
+.not-found-tips-list {
+  margin: 0;
+  padding-left: 18px;
+  font-size: 12px;
+  color: #78350f;
+  line-height: 1.6;
+}
+
+.not-found-tips-list li {
+  margin-bottom: 3px;
+}
+
+/* DARK MODE NOT FOUND CARD */
+[data-theme="dark"] .not-found-highlight-card {
+  background: linear-gradient(135deg, rgba(30, 24, 14, 0.9) 0%, rgba(20, 16, 10, 0.9) 100%);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5), 0 0 20px rgba(245, 158, 11, 0.12);
+}
+
+[data-theme="dark"] .not-found-icon-pulse {
+  background: rgba(245, 158, 11, 0.15);
+  color: #fbbf24;
+  border-color: rgba(245, 158, 11, 0.4);
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.25);
+}
+
+[data-theme="dark"] .not-found-tag {
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .not-found-main-title {
+  color: #fef3c7;
+}
+
+[data-theme="dark"] .not-found-subtext {
+  color: #cbd5e1;
+}
+
+[data-theme="dark"] .not-found-tips {
+  background: rgba(245, 158, 11, 0.06);
+  border-color: rgba(245, 158, 11, 0.25);
+}
+
+[data-theme="dark"] .not-found-tips-title {
+  color: #fbbf24;
+}
+
+[data-theme="dark"] .not-found-tips-list {
+  color: #cbd5e1;
+}
+
 .message-toolbar-actions {
   display: flex;
   align-items: center;

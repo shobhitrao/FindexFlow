@@ -346,6 +346,59 @@ function FormattedMessage({ content, sources }: { content: string; sources?: Sou
       break;
     }
 
+    // 3.6. Highlight "Not Found in Uploaded Documents" Notice Card
+    const isNotFoundMatch =
+      lower.includes("could not find the answer in the uploaded documents") ||
+      lower.includes("not found in the uploaded documents") ||
+      lower.includes("no relevant excerpts were found in the uploaded documents") ||
+      lower.includes("no information found in the uploaded documents") ||
+      lower.includes("not present in the uploaded documents");
+
+    if (isNotFoundMatch) {
+      const notFoundSentenceRegex = /(?:I\s+)?could not find (?:the answer|any relevant information) in the uploaded documents\.?|(?:NOTE:\s*)?No relevant (?:excerpts|information) were found in the uploaded documents\.?/i;
+      const afterMatch = trimmed.replace(notFoundSentenceRegex, "").trim();
+
+      elements.push(
+        <div key={`nf-card-${i}`} className="not-found-highlight-card">
+          <div className="not-found-card-header">
+            <div className="not-found-icon-pulse">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="11" cy="11" r="8" />
+                <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                <line x1="8" y1="11" x2="14" y2="11" />
+              </svg>
+            </div>
+            <div className="not-found-card-text">
+              <span className="not-found-tag">DOCUMENT SEARCH NOTICE</span>
+              <h4 className="not-found-main-title">I could not find the answer in the uploaded documents.</h4>
+            </div>
+          </div>
+          <p className="not-found-subtext">
+            The indexed pages in your uploaded documents do not contain passages directly matching this question.
+          </p>
+          <div className="not-found-tips">
+            <span className="not-found-tips-title">💡 Helpful Tips:</span>
+            <ul className="not-found-tips-list">
+              <li>Try searching with different keywords, synonyms, or specific topic names.</li>
+              <li>Check if the relevant document is uploaded or if an active document scope filter is enabled.</li>
+              <li>If supplemental general knowledge is provided below, it is generated from model intelligence rather than your verified documents.</li>
+            </ul>
+          </div>
+        </div>
+      );
+
+      if (afterMatch) {
+        elements.push(
+          <p key={`nf-after-${i}`} className="formatted-paragraph" style={{ marginTop: 12 }}>
+            {renderInlineFormatting(afterMatch, sources)}
+          </p>
+        );
+      }
+
+      i++;
+      continue;
+    }
+
     // 4. Badges (Document-Based Answer / General Knowledge / Supplementary Knowledge)
     if (
       trimmed.startsWith("**Document-Based Answer**") ||
@@ -2256,10 +2309,17 @@ export default function HomePage() {
                         {message.role === "assistant" && (
                           <>
                             <span className="assistant-pill-tag">✦ AI Assistant</span>
-                            {!!message.sources?.length && (
+                            {!!message.sources?.length ? (
                               <span className="grounded-pill-tag" title="Verified against document citations">
                                 ✓ Grounded
                               </span>
+                            ) : (
+                              (message.content?.toLowerCase().includes("could not find the answer in the uploaded documents") ||
+                               message.content?.toLowerCase().includes("not found in the uploaded documents")) && (
+                                <span className="ungrounded-pill-tag" title="No matching document excerpt found">
+                                  ⚠️ Not In Documents
+                                </span>
+                              )
                             )}
                           </>
                         )}
