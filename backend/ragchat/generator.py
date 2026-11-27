@@ -17,6 +17,42 @@ logger = logging.getLogger("rag_chatbot")
 
 NO_ANSWER = "I could not find the answer in the uploaded documents."
 
+ASSISTANT_INTRO = (
+    "I am **FindexFlow**, an intelligent AI document assistant. "
+    "I analyze your uploaded documents (PDF, DOCX, TXT) and answer questions strictly based on their content."
+)
+
+
+def is_assistant_query(query: str) -> bool:
+    """Check if the user is asking about the bot/assistant itself."""
+    if not query:
+        return False
+    q = query.strip().lower()
+    q_clean = re.sub(r"[^\w\s]", "", q)
+    patterns = [
+        r"\bwho (are|r) (you|u)\b",
+        r"\bwhat (are|r) (you|u)\b",
+        r"\bwhat('?s| is) your name\b",
+        r"\btell me about (yourself|you)\b",
+        r"\bintroduce yourself\b",
+        r"\bwhat can you do\b",
+        r"\bwhat are your (features|capabilities)\b",
+        r"\bwho (made|created|built|developed) (you|this)\b",
+        r"\bwhat('?s| is) findexflow\b",
+        r"\bhow can you help\b",
+        r"\bhow do you work\b",
+        r"^help\b",
+        # Hindi / Hinglish
+        r"\b(tum|aap) k(au|o)n ho\b",
+        r"\bapne? b(aa|a)re me\b",
+        r"\bapna (parichay|intro)\b",
+        r"\b(tum|aap) kya kar sakte ho\b",
+        r"\bkya kar sakte ho\b",
+        r"\b(tumhara|aapka) naam kya hai\b",
+        r"\bfindexflow kya hai\b",
+    ]
+    return any(re.search(pat, q_clean) for pat in patterns)
+
 DEFAULT_MODEL = OLLAMA_MODEL_NAME
 DEFAULT_BASE_URL = OLLAMA_BASE_URL
 
@@ -46,13 +82,12 @@ RULES:
    - NEVER generate a "Reference:", "References:", "Sources:", or "Bibliography:" list at the bottom of your answer.
    - The user interface already displays and links all document sources and page citations separately. Only use inline citations like [1] in the body.
 
-5. Completeness Across All Sources & Multi-Page Spans:
-   - When the requested topic or section spans across multiple source pages (e.g. continuing from one page to the next), synthesize and present the complete information across ALL provided sources — never truncate or stop early after only the first page.
-   - If the uploaded document answers the question, focus on the document's facts and examples.
-   - If supplementary context is helpful, provide it briefly under a "**Supplementary Knowledge**" subheading at the very end.
-   - If and ONLY if the documents do not contain the answer, state clearly:
+5. Strict Document Grounding & Zero External Answers:
+   - Your answers must be strictly and exclusively grounded in the provided document sources.
+   - If the uploaded document sources answer the question, focus on the document's facts and examples with inline bracket citations like [1].
+   - If the uploaded document sources do NOT contain the answer to the user's question, you MUST respond ONLY with:
      "I could not find the answer in the uploaded documents."
-     and then provide an answer using general knowledge.
+   - Under NO circumstances should you provide general knowledge, external answers, or outside explanations when the information is not in the documents.
 
 6. Conversation Awareness:
    - If conversation history is present, use it to resolve follow-up questions and pronouns.
@@ -601,29 +636,28 @@ def generate_answer(
         prev_filename = filename
         prev_page = page if isinstance(page, int) else None
 
-    if context_parts:
-        context = "\n\n".join(context_parts)
-        user_content = f"""USER QUESTION:
+    if not context_parts:
+        if is_assistant_query(question):
+            return ASSISTANT_INTRO
+        return NO_ANSWER
+
+    context = "\n\n".join(context_parts)
+    user_content = f"""USER QUESTION:
 {question}
 
 NUMBERED DOCUMENT SOURCES:
 {context}
 
 INSTRUCTIONS:
-1. Provide a direct, well-structured, and comprehensive answer to the user question.
-2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
-3. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
-4. Use inline citations like [1] or [2] for factual statements from the sources.
-5. Do NOT output a "Reference:" or "Sources:" list at the end.
-6. Do NOT include redundant summary repetitions at the end.
-7. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
-    else:
-        user_content = f"""USER QUESTION:
-{question}
-
-NOTE: No relevant excerpts were found in the uploaded documents for this question.
-
-Please state: "I could not find the answer in the uploaded documents." and then answer using your general knowledge."""
+1. Provide a direct, well-structured, and comprehensive answer to the user question strictly using the provided document sources.
+2. If the provided document sources do NOT contain the answer to the user question, reply ONLY with: "I could not find the answer in the uploaded documents."
+3. Do NOT provide outside general knowledge or external answers when the question is not covered in the document sources.
+4. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
+5. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
+6. Use inline citations like [1] or [2] for factual statements from the sources.
+7. Do NOT output a "Reference:" or "Sources:" list at the end.
+8. Do NOT include redundant summary repetitions at the end.
+9. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
 
     messages: list[dict[str, str]] = [
         {
@@ -654,6 +688,8 @@ Please state: "I could not find the answer in the uploaded documents." and then 
         try:
             cloud_answer = _call_cloud_llm(messages, timeout=timeout)
             if cloud_answer:
+                if "could not find the answer in the uploaded documents" in cloud_answer.lower():
+                    return NO_ANSWER
                 validated = validate_citations(cloud_answer, len(context_parts))
                 if context_parts and "could not find the answer in the uploaded documents" not in validated.lower():
                     valid_citations = re.findall(r"\[(\d+)\]", validated)
@@ -698,6 +734,9 @@ Please state: "I could not find the answer in the uploaded documents." and then 
             raise ValueError(
                 "Ollama returned an empty response after retry."
             )
+
+        if "could not find the answer in the uploaded documents" in content.lower():
+            return NO_ANSWER
 
         # Validate citations against provided sources
         validated = validate_citations(
@@ -811,29 +850,30 @@ def generate_answer_stream(
         prev_filename = filename
         prev_page = page if isinstance(page, int) else None
 
-    if context_parts:
-        context = "\n\n".join(context_parts)
-        user_content = f"""USER QUESTION:
+    if not context_parts:
+        if is_assistant_query(question):
+            yield ASSISTANT_INTRO
+            return
+        yield NO_ANSWER
+        return
+
+    context = "\n\n".join(context_parts)
+    user_content = f"""USER QUESTION:
 {question}
 
 NUMBERED DOCUMENT SOURCES:
 {context}
 
 INSTRUCTIONS:
-1. Provide a direct, well-structured, and comprehensive answer to the user question.
-2. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
-3. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
-4. Use inline citations like [1] or [2] for factual statements from the sources.
-5. Do NOT output a "Reference:" or "Sources:" list at the end.
-6. Do NOT include redundant summary repetitions at the end.
-7. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
-    else:
-        user_content = f"""USER QUESTION:
-{question}
-
-NOTE: No relevant excerpts were found in the uploaded documents for this question.
-
-Please state: "I could not find the answer in the uploaded documents." and then answer using your general knowledge."""
+1. Provide a direct, well-structured, and comprehensive answer to the user question strictly using the provided document sources.
+2. If the provided document sources do NOT contain the answer to the user question, reply ONLY with: "I could not find the answer in the uploaded documents."
+3. Do NOT provide outside general knowledge or external answers when the question is not covered in the document sources.
+4. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
+5. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
+6. Use inline citations like [1] or [2] for factual statements from the sources.
+7. Do NOT output a "Reference:" or "Sources:" list at the end.
+8. Do NOT include redundant summary repetitions at the end.
+9. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
 
     messages: list[dict[str, str]] = [
         {
@@ -857,8 +897,24 @@ Please state: "I could not find the answer in the uploaded documents." and then 
         try:
             cloud_gen = _stream_cloud_llm(messages, timeout=timeout)
             if cloud_gen is not None:
+                buffer = ""
+                not_found_seen = False
                 for token in cloud_gen:
-                    yield token
+                    if not_found_seen:
+                        break
+                    buffer += token
+                    if "could not find the answer in the uploaded documents" in buffer.lower():
+                        not_found_seen = True
+                        yield NO_ANSWER
+                        return
+                    if len(buffer) > 60:
+                        yield buffer
+                        buffer = ""
+                if buffer and not not_found_seen:
+                    if "could not find the answer in the uploaded documents" in buffer.lower():
+                        yield NO_ANSWER
+                    else:
+                        yield buffer
                 return
         except Exception as exc:
             logger.warning("Cloud LLM streaming failed: %s", exc)
@@ -887,6 +943,8 @@ Please state: "I could not find the answer in the uploaded documents." and then 
         )
         response.raise_for_status()
 
+        buffer = ""
+        not_found_seen = False
         for line in response.iter_lines():
             if not line:
                 continue
@@ -897,10 +955,25 @@ Please state: "I could not find the answer in the uploaded documents." and then 
 
             content = chunk.get("message", {}).get("content", "")
             if content:
-                yield content
+                if not_found_seen:
+                    break
+                buffer += content
+                if "could not find the answer in the uploaded documents" in buffer.lower():
+                    not_found_seen = True
+                    yield NO_ANSWER
+                    break
+                if len(buffer) > 60:
+                    yield buffer
+                    buffer = ""
 
             if chunk.get("done", False):
                 break
+
+        if buffer and not not_found_seen:
+            if "could not find the answer in the uploaded documents" in buffer.lower():
+                yield NO_ANSWER
+            else:
+                yield buffer
 
     except requests.Timeout:
         raise RuntimeError("Ollama response timed out. Please try again.") from None

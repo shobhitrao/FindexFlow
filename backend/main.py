@@ -1175,10 +1175,7 @@ async def chat(
         # ----------------------------------------------------
 
         if not sources:
-            logger.info(
-                "No relevant document sources found. "
-                "Generating answer using general knowledge."
-            )
+            logger.info("No relevant document sources found.")
 
         generation_started = time.perf_counter()
 

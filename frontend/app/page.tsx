@@ -355,9 +355,6 @@ function FormattedMessage({ content, sources }: { content: string; sources?: Sou
       lower.includes("not present in the uploaded documents");
 
     if (isNotFoundMatch) {
-      const notFoundSentenceRegex = /(?:I\s+)?could not find (?:the answer|any relevant information) in the uploaded documents\.?|(?:NOTE:\s*)?No relevant (?:excerpts|information) were found in the uploaded documents\.?/i;
-      const afterMatch = trimmed.replace(notFoundSentenceRegex, "").trim();
-
       elements.push(
         <div key={`nf-card-${i}`} className="not-found-highlight-card">
           <div className="not-found-card-header">
@@ -381,22 +378,14 @@ function FormattedMessage({ content, sources }: { content: string; sources?: Sou
             <ul className="not-found-tips-list">
               <li>Try searching with different keywords, synonyms, or specific topic names.</li>
               <li>Check if the relevant document is uploaded or if an active document scope filter is enabled.</li>
-              <li>If supplemental general knowledge is provided below, it is generated from model intelligence rather than your verified documents.</li>
+              <li>Answers are strictly restricted to your uploaded documents to ensure verified accuracy.</li>
             </ul>
           </div>
         </div>
       );
 
-      if (afterMatch) {
-        elements.push(
-          <p key={`nf-after-${i}`} className="formatted-paragraph" style={{ marginTop: 12 }}>
-            {renderInlineFormatting(afterMatch, sources)}
-          </p>
-        );
-      }
-
-      i++;
-      continue;
+      // Stop parsing any further lines to ensure no external general knowledge is ever rendered
+      break;
     }
 
     // 4. Badges (Document-Based Answer / General Knowledge / Supplementary Knowledge)
@@ -685,8 +674,7 @@ function markdownToPdfHtml(content: string): string {
           <p class="pdf-not-found-desc">The indexed pages in your uploaded documents do not contain passages matching this inquiry.</p>
         </div>
       `);
-      i++;
-      continue;
+      break;
     }
 
     // Badges
