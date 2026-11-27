@@ -2725,7 +2725,7 @@ export default function HomePage() {
 
                   <h1 className="hero-title">
                     Ask. Learn. Draft.
-                    <em>All from your PDFs.</em>
+                    <em>All from your Docs.</em>
                   </h1>
 
                   <p className="hero-desc">
@@ -2764,7 +2764,7 @@ export default function HomePage() {
                   <div className="hero-features-row">
                     <div className="feature-pill">
                       <div className="feature-icon-circle feat-icon-1">📄</div>
-                      <span>Grounded in your PDFs</span>
+                      <span>Grounded in your Docs</span>
                     </div>
 
                     <div className="feature-pill">
