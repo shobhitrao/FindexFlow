@@ -27,6 +27,24 @@ from .config import DATA_DIR, DATABASE_PATH, DATABASE_URL
 logger = logging.getLogger("findexflow.storage")
 password_hash = PasswordHash.recommended()
 
+import time
+
+_DOCS_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_CHUNKS_CACHE: dict[tuple[str, str | None], tuple[float, list[dict]]] = {}
+CACHE_TTL_SECONDS = 300.0
+
+
+def invalidate_user_cache(user_id: str | None = None) -> None:
+    """Invalidate in-memory document and chunk cache for a user or all users."""
+    if user_id:
+        _DOCS_CACHE.pop(user_id, None)
+        to_del = [k for k in _CHUNKS_CACHE if k[0] == user_id]
+        for k in to_del:
+            _CHUNKS_CACHE.pop(k, None)
+    else:
+        _DOCS_CACHE.clear()
+        _CHUNKS_CACHE.clear()
+
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -865,6 +883,7 @@ def clear_all_documents(user_id: str) -> int:
     """Delete all documents and their associated chunks for a user."""
     if not user_id:
         return 0
+    invalidate_user_cache(user_id)
     with connection() as conn:
         cursor = conn.execute(
             "DELETE FROM documents WHERE user_id = ?",
@@ -1045,11 +1064,17 @@ def save_document(
                     for ordinal, chunk in enumerate(chunks)
                 ],
             )
+            invalidate_user_cache(user_id)
 
 
 def list_documents(user_id: str | None = None) -> list[dict]:
     if not user_id:
         return []
+
+    now = time.time()
+    cached = _DOCS_CACHE.get(user_id)
+    if cached and (now - cached[0]) < CACHE_TTL_SECONDS:
+        return [dict(d) for d in cached[1]]
 
     with connection() as conn:
         rows = conn.execute(
@@ -1062,7 +1087,9 @@ def list_documents(user_id: str | None = None) -> list[dict]:
             (user_id,),
         ).fetchall()
 
-    return [dict(row) for row in rows]
+    result = [dict(row) for row in rows]
+    _DOCS_CACHE[user_id] = (now, result)
+    return result
 
 
 def delete_document(
@@ -1072,6 +1099,7 @@ def delete_document(
     if not user_id:
         return False
 
+    invalidate_user_cache(user_id)
     storage_key = None
     with connection() as conn:
         doc_cols = _columns(conn, "documents") if not DATABASE_URL else {"storage_key"}
@@ -1125,9 +1153,22 @@ def get_document(
 def get_all_chunks(
     user_id: str | None = None,
     document_id: str | None = None,
+    document_ids: list[str] | None = None,
 ) -> list[dict]:
     if not user_id:
         return []
+
+    target_ids: list[str] | None = None
+    if document_ids:
+        target_ids = sorted(list({str(d) for d in document_ids if d}))
+    elif document_id:
+        target_ids = [document_id]
+
+    now = time.time()
+    cache_key = (user_id, tuple(target_ids) if target_ids else None)
+    cached = _CHUNKS_CACHE.get(cache_key)
+    if cached and (now - cached[0]) < CACHE_TTL_SECONDS:
+        return [dict(c) for c in cached[1]]
 
     query = """
         SELECT
@@ -1143,16 +1184,23 @@ def get_all_chunks(
         WHERE d.user_id = ?
     """
     params: list[str] = [user_id]
-    if document_id:
-        query += " AND c.document_id = ?"
-        params.append(document_id)
+    if target_ids:
+        if len(target_ids) == 1:
+            query += " AND c.document_id = ?"
+            params.append(target_ids[0])
+        else:
+            placeholders = ", ".join(["?"] * len(target_ids))
+            query += f" AND c.document_id IN ({placeholders})"
+            params.extend(target_ids)
 
     query += " ORDER BY d.filename COLLATE NOCASE, c.ordinal"
 
     with connection() as conn:
         rows = conn.execute(query, tuple(params)).fetchall()
 
-    return [dict(row) for row in rows]
+    result = [dict(row) for row in rows]
+    _CHUNKS_CACHE[cache_key] = (now, result)
+    return result
 
 
 # ============================================================

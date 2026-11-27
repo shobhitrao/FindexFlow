@@ -143,7 +143,9 @@ def _call_ollama(
             "stream": False,
             "options": {
                 "temperature": 0.2,
-                "num_predict": 600,
+                "num_predict": 350,
+                "num_ctx": 2048,
+                "num_thread": min(8, os.cpu_count() or 4),
             },
         },
         timeout=timeout,
@@ -880,24 +882,26 @@ Answer the question strictly based on the document sources above:"""
         try:
             cloud_gen = _stream_cloud_llm(messages, timeout=timeout)
             if cloud_gen is not None:
-                buffer = ""
-                not_found_seen = False
+                initial_buffer = ""
+                is_answering = False
                 for token in cloud_gen:
-                    if not_found_seen:
-                        break
-                    buffer += token
-                    if "could not find the answer in the uploaded documents" in buffer.lower():
-                        not_found_seen = True
-                        yield NO_ANSWER
-                        return
-                    if len(buffer) > 60:
-                        yield buffer
-                        buffer = ""
-                if buffer and not not_found_seen:
-                    if "could not find the answer in the uploaded documents" in buffer.lower():
+                    if is_answering:
+                        yield token
+                    else:
+                        initial_buffer += token
+                        if "could not find the answer in the uploaded documents" in initial_buffer.lower():
+                            yield NO_ANSWER
+                            return
+                        clean_init = initial_buffer.strip().lower()
+                        if not "i could not find".startswith(clean_init[:16]) or len(initial_buffer) > 25:
+                            is_answering = True
+                            yield initial_buffer
+                            initial_buffer = ""
+                if initial_buffer:
+                    if "could not find the answer in the uploaded documents" in initial_buffer.lower():
                         yield NO_ANSWER
                     else:
-                        yield buffer
+                        yield initial_buffer
                 return
         except Exception as exc:
             logger.warning("Cloud LLM streaming failed: %s", exc)
@@ -918,7 +922,9 @@ Answer the question strictly based on the document sources above:"""
                 "stream": True,
                 "options": {
                     "temperature": 0.2,
-                    "num_predict": 600,
+                    "num_predict": 350,
+                    "num_ctx": 2048,
+                    "num_thread": min(8, os.cpu_count() or 4),
                 },
             },
             stream=True,
@@ -926,8 +932,8 @@ Answer the question strictly based on the document sources above:"""
         )
         response.raise_for_status()
 
-        buffer = ""
-        not_found_seen = False
+        initial_buffer = ""
+        is_answering = False
         for line in response.iter_lines():
             if not line:
                 continue
@@ -937,26 +943,32 @@ Answer the question strictly based on the document sources above:"""
                 continue
 
             content = chunk.get("message", {}).get("content", "")
-            if content:
-                if not_found_seen:
+            if not content:
+                if chunk.get("done", False):
                     break
-                buffer += content
-                if "could not find the answer in the uploaded documents" in buffer.lower():
-                    not_found_seen = True
+                continue
+
+            if is_answering:
+                yield content
+            else:
+                initial_buffer += content
+                if "could not find the answer in the uploaded documents" in initial_buffer.lower():
                     yield NO_ANSWER
-                    break
-                if len(buffer) > 60:
-                    yield buffer
-                    buffer = ""
+                    return
+                clean_init = initial_buffer.strip().lower()
+                if not "i could not find".startswith(clean_init[:16]) or len(initial_buffer) > 25:
+                    is_answering = True
+                    yield initial_buffer
+                    initial_buffer = ""
 
             if chunk.get("done", False):
                 break
 
-        if buffer and not not_found_seen:
-            if "could not find the answer in the uploaded documents" in buffer.lower():
+        if initial_buffer:
+            if "could not find the answer in the uploaded documents" in initial_buffer.lower():
                 yield NO_ANSWER
             else:
-                yield buffer
+                yield initial_buffer
 
     except requests.Timeout:
         raise RuntimeError("Ollama response timed out. Please try again.") from None

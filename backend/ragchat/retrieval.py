@@ -256,6 +256,7 @@ def retrieve(
     top_k: int = 4,
     user_id: str | None = None,
     document_id: str | None = None,
+    document_ids: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """
     Retrieve relevant PDF chunks using hybrid search.
@@ -268,7 +269,7 @@ def retrieve(
     Explicit PHASE requests are restricted to matching chunks.
 
     Retrieval is restricted to the authenticated user's documents
-    and optionally a specific document_id.
+    and optionally a specific document_id or set of document_ids.
 
     The returned score remains the original semantic similarity
     so the existing API minimum_score threshold stays compatible.
@@ -280,8 +281,8 @@ def retrieve(
     if not user_id or not user_id.strip():
         raise ValueError("Authenticated user_id is required.")
 
-    # Only retrieve chunks belonging to the authenticated user (and specific document if provided).
-    rows = get_all_chunks(user_id=user_id, document_id=document_id)
+    # Only retrieve chunks belonging to the authenticated user (and specific documents if provided).
+    rows = get_all_chunks(user_id=user_id, document_id=document_id, document_ids=document_ids)
 
     if not rows:
         return []

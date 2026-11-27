@@ -1312,6 +1312,99 @@ input:-webkit-autofill:active {
   border-color: var(--navy-dark);
 }
 
+.scope-dropdown-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  width: 270px;
+  max-height: 280px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.2);
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.scope-dropdown-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--navy-dark);
+}
+
+.scope-action-btn {
+  background: none;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.scope-action-btn:hover {
+  background: rgba(59, 130, 246, 0.1);
+  color: #3b82f6;
+  border-color: #3b82f6;
+}
+
+.scope-dropdown-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+  overflow-y: auto;
+  max-height: 220px;
+}
+
+.scope-dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.12s ease;
+  font-size: 12px;
+  color: var(--navy-dark);
+  user-select: none;
+}
+
+.scope-dropdown-item:hover {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.scope-dropdown-item input[type="checkbox"] {
+  cursor: pointer;
+  accent-color: #3b82f6;
+  width: 14px;
+  height: 14px;
+}
+
+.scope-item-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scope-item-badge {
+  font-size: 10px;
+  color: var(--text-muted);
+  background: rgba(148, 163, 184, 0.15);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+
 .composer-send-circle-btn {
   width: 32px;
   height: 32px;
@@ -2585,6 +2678,62 @@ input:-webkit-autofill:active {
   40% { transform: translateY(-4px); opacity: 1; }
 }
 
+/* ASSISTANT GENERATING STATE & STREAMING CURSOR */
+.assistant-generating-state {
+  padding: 8px 0 6px;
+  display: flex;
+  align-items: center;
+}
+
+.generating-pulse-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.generating-pulse-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #3b82f6;
+  display: inline-block;
+  animation: pulseDot 1.4s infinite ease-in-out;
+}
+
+@keyframes pulseDot {
+  0%, 100% {
+    transform: scale(0.8);
+    opacity: 0.35;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 1;
+  }
+}
+
+.streaming-cursor {
+  display: inline-block;
+  width: 7px;
+  height: 15px;
+  background-color: #3b82f6;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 1px;
+  animation: cursorBlink 0.9s infinite ease-in-out;
+}
+
+@keyframes cursorBlink {
+  0%, 100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.15;
+  }
+}
+
 /* NOTICES */
 .app-notice {
   position: fixed;
@@ -3306,6 +3455,30 @@ input:-webkit-autofill:active {
   border-color: #3b82f6;
   color: #f1f5f9;
 }
+[data-theme="dark"] .scope-dropdown-menu {
+  background: #181a1f;
+  border-color: #2e323b;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.6);
+}
+[data-theme="dark"] .scope-dropdown-header {
+  border-bottom-color: #2e323b;
+  color: #f1f5f9;
+}
+[data-theme="dark"] .scope-action-btn {
+  border-color: #2e323b;
+  color: #94a3b8;
+}
+[data-theme="dark"] .scope-action-btn:hover {
+  background: rgba(59, 130, 246, 0.2);
+  color: #60a5fa;
+  border-color: #3b82f6;
+}
+[data-theme="dark"] .scope-dropdown-item {
+  color: #e2e8f0;
+}
+[data-theme="dark"] .scope-dropdown-item:hover {
+  background: rgba(59, 130, 246, 0.15);
+}
 [data-theme="dark"] .composer-send-circle-btn {
   background: #2563eb;
   color: #ffffff;
@@ -3664,6 +3837,15 @@ input:-webkit-autofill:active {
 }
 [data-theme="dark"] .typing-dots span {
   background: #3b82f6;
+}
+[data-theme="dark"] .generating-pulse-line {
+  color: #94a3b8;
+}
+[data-theme="dark"] .generating-pulse-dot {
+  background: #60a5fa;
+}
+[data-theme="dark"] .streaming-cursor {
+  background-color: #60a5fa;
 }
 
 /* Modals & Settings */

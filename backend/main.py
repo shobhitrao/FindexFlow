@@ -15,13 +15,21 @@ import os
 import re
 import time
 
-# Constrain threadpools to keep memory footprint under 512MB for cloud free tiers
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
-os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
-os.environ.setdefault("TORCH_NUM_THREADS", "1")
+# Constrain threadpools only in resource-constrained cloud containers (e.g. Render 512MB free tier)
+if os.getenv("RENDER") or os.getenv("PORT"):
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    os.environ.setdefault("MKL_NUM_THREADS", "1")
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
+    os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
+    os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
+    os.environ.setdefault("TORCH_NUM_THREADS", "1")
+else:
+    # On multi-core host machines, leverage parallel threads for fast matrix operations
+    _cores = str(min(8, os.cpu_count() or 4))
+    os.environ.setdefault("OMP_NUM_THREADS", _cores)
+    os.environ.setdefault("MKL_NUM_THREADS", _cores)
+    os.environ.setdefault("OPENBLAS_NUM_THREADS", _cores)
+    os.environ.setdefault("TORCH_NUM_THREADS", _cores)
 
 import sys
 from pathlib import Path
@@ -162,10 +170,11 @@ class UpdateProfileRequest(BaseModel):
 
 class ChatRequest(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
-    top_k: int = Field(default=4, ge=1, le=8)
+    top_k: int = Field(default=3, ge=1, le=8)
     minimum_score: float = Field(default=0.20, ge=0.0, le=0.9)
     conversation_id: str | None = None
     document_id: str | None = None
+    document_ids: list[str] | None = None
 
 
 class SourceResponse(BaseModel):
@@ -970,18 +979,26 @@ async def chat(
                 detail="Conversation not found.",
             )
 
-    # Validate specific document if requested
-    if request.document_id:
-        target_doc = await run_in_threadpool(
-            get_document,
-            request.document_id,
-            user_id=user_id,
-        )
-        if target_doc is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Selected document not found.",
+    # Normalize specific document selection (single or multiple)
+    active_doc_ids: list[str] | None = None
+    if request.document_ids:
+        active_doc_ids = [str(did).strip() for did in request.document_ids if str(did).strip()]
+    elif request.document_id:
+        active_doc_ids = [request.document_id.strip()]
+
+    # Validate specific documents if requested
+    if active_doc_ids:
+        for did in active_doc_ids:
+            target_doc = await run_in_threadpool(
+                get_document,
+                did,
+                user_id=user_id,
             )
+            if target_doc is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Selected document '{did}' not found.",
+                )
 
     # --------------------------------------------------------
     # Load only this user's documents
@@ -1092,7 +1109,7 @@ async def chat(
             model=embedding_model,
             top_k=request.top_k,
             user_id=user_id,
-            document_id=request.document_id,
+            document_ids=active_doc_ids,
         )
 
         retrieval_time = time.perf_counter() - retrieval_started
@@ -1112,15 +1129,15 @@ async def chat(
 
         # If a specific document was targeted but has poor relevance,
         # automatically fallback to searching across all user documents!
-        if request.document_id and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
-            logger.info("Filtered document yielded low relevance. Falling back to library-wide search.")
+        if active_doc_ids and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
+            logger.info("Filtered documents yielded low relevance. Falling back to library-wide search.")
             all_candidates = await run_in_threadpool(
                 retrieve,
                 retrieval_query,
                 model=embedding_model,
                 top_k=request.top_k,
                 user_id=user_id,
-                document_id=None,
+                document_ids=None,
             )
             all_top_bm25 = max((item.get("bm25_score", 0.0) for item in all_candidates), default=0.0)
             all_top_sem = max((item.get("score", 0.0) for item in all_candidates), default=0.0)
@@ -1304,18 +1321,26 @@ async def chat_stream(
                 detail="Conversation not found.",
             )
 
-    # Validate specific document if requested
-    if request.document_id:
-        target_doc = await run_in_threadpool(
-            get_document,
-            request.document_id,
-            user_id=user_id,
-        )
-        if target_doc is None:
-            raise HTTPException(
-                status_code=404,
-                detail="Selected document not found.",
+    # Normalize specific document selection (single or multiple)
+    active_doc_ids: list[str] | None = None
+    if request.document_ids:
+        active_doc_ids = [str(did).strip() for did in request.document_ids if str(did).strip()]
+    elif request.document_id:
+        active_doc_ids = [request.document_id.strip()]
+
+    # Validate specific documents if requested
+    if active_doc_ids:
+        for did in active_doc_ids:
+            target_doc = await run_in_threadpool(
+                get_document,
+                did,
+                user_id=user_id,
             )
+            if target_doc is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail=f"Selected document '{did}' not found.",
+                )
 
     # 2. Check user documents
     documents = await run_in_threadpool(
@@ -1393,23 +1418,23 @@ async def chat_stream(
         model=embedding_model,
         top_k=request.top_k,
         user_id=user_id,
-        document_id=request.document_id,
+        document_ids=active_doc_ids,
     )
 
     top_bm25 = max((item.get("bm25_score", 0.0) for item in candidates), default=0.0)
     top_sem = max((item.get("score", 0.0) for item in candidates), default=0.0)
 
-    # If a specific document was targeted but has poor relevance,
+    # If specific documents were targeted but have poor relevance,
     # automatically fallback to searching across all user documents!
-    if request.document_id and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
-        logger.info("Filtered document yielded low relevance. Falling back to library-wide search.")
+    if active_doc_ids and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
+        logger.info("Filtered documents yielded low relevance. Falling back to library-wide search.")
         all_candidates = await run_in_threadpool(
             retrieve,
             retrieval_query,
             model=embedding_model,
             top_k=request.top_k,
             user_id=user_id,
-            document_id=None,
+            document_ids=None,
         )
         all_top_bm25 = max((item.get("bm25_score", 0.0) for item in all_candidates), default=0.0)
         all_top_sem = max((item.get("score", 0.0) for item in all_candidates), default=0.0)
@@ -1430,15 +1455,19 @@ async def chat_stream(
             for s in sources
         )
 
-        # Prune noisy distractors when top candidate is a dominant match (never prune sequential continuation)
-        if top_bm25 >= 6.0 and len(sources) >= 1 and not is_cont:
-            if bm < top_bm25 * 0.35 and sem < 0.16:
+        # Prune noisy distractors when top candidate has a solid keyword/semantic match (never prune sequential continuation)
+        if (top_bm25 >= 2.5 or top_sem >= 0.25) and len(sources) >= 1 and not is_cont:
+            if bm < top_bm25 * 0.35 and sem < 0.20:
                 continue
 
         # A chunk is relevant if it has keyword support, semantic similarity, or is sequential continuation
         if is_cont or bm >= 0.5 or sem >= effective_min_score:
             item["is_continuation"] = is_cont
             sources.append(item)
+
+        # Cap at requested top_k (plus at most 1 sequential continuation) for fast CPU inference
+        if len(sources) >= request.top_k + (1 if any(s.get("is_continuation") for s in sources) else 0):
+            break
 
     # Filter out spurious candidates when no semantic and no keyword match exists
     if sources and all(s.get("bm25_score", 0.0) < 0.5 and s.get("score", 0.0) < 0.18 for s in sources):
@@ -1473,6 +1502,15 @@ async def chat_stream(
                 yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
 
             full_answer = strip_trailing_references("".join(accumulated)).strip()
+            clean_ans = full_answer.lower()
+            is_refusal = (
+                "could not find the answer in the uploaded documents" in clean_ans
+                or "not found in the uploaded documents" in clean_ans
+                or "no relevant excerpts were found" in clean_ans
+                or "no information found in the uploaded documents" in clean_ans
+                or "not present in the uploaded documents" in clean_ans
+            )
+            effective_sources = [] if is_refusal else clean_sources
 
             # Save assistant message in DB
             if request.conversation_id and full_answer:
@@ -1480,11 +1518,11 @@ async def chat_stream(
                     request.conversation_id,
                     "assistant",
                     full_answer,
-                    clean_sources,
+                    effective_sources,
                     user_id=user_id,
                 )
 
-            yield f"data: {json.dumps({'type': 'done', 'full_text': full_answer})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'full_text': full_answer, 'sources': effective_sources})}\n\n"
 
         except Exception as exc:
             logger.exception("Error during answer streaming generation")

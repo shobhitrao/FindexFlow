@@ -291,7 +291,28 @@ function TableBlock({ lines, sources }: { lines: string[]; sources?: Source[] })
   );
 }
 
-function FormattedMessage({ content, sources }: { content: string; sources?: Source[] }) {
+function isAnswerNotFound(content: string): boolean {
+  if (!content) return false;
+  const lower = content.toLowerCase();
+  return (
+    lower.includes("could not find the answer in the uploaded documents") ||
+    lower.includes("not found in the uploaded documents") ||
+    lower.includes("no relevant excerpts were found in the uploaded documents") ||
+    lower.includes("no information found in the uploaded documents") ||
+    lower.includes("not present in the uploaded documents") ||
+    lower.includes("document search notice")
+  );
+}
+
+function FormattedMessage({
+  content,
+  sources,
+  isStreaming = false,
+}: {
+  content: string;
+  sources?: Source[];
+  isStreaming?: boolean;
+}) {
   if (!content) return null;
   const lines = content.split("\n");
   const elements: React.ReactNode[] = [];
@@ -542,6 +563,10 @@ function FormattedMessage({ content, sources }: { content: string; sources?: Sou
       </p>
     );
     i++;
+  }
+
+  if (isStreaming) {
+    elements.push(<span key="streaming-cursor" className="streaming-cursor" />);
   }
 
   return <div className="formatted-message">{elements}</div>;
@@ -803,12 +828,10 @@ function generateChatPdfHtml({
       `;
     } else {
       const hasSources = !!m.sources && m.sources.length > 0;
-      const isNotFound =
-        m.content?.toLowerCase().includes("could not find the answer in the uploaded documents") ||
-        m.content?.toLowerCase().includes("not found in the uploaded documents");
+      const isNotFound = isAnswerNotFound(m.content || "");
 
       let sourcesHtml = "";
-      if (hasSources && m.sources) {
+      if (hasSources && m.sources && !isNotFound) {
         sourcesHtml += `
           <div class="pdf-sources-section page-break-avoid">
             <div class="pdf-sources-header">
@@ -1245,14 +1268,31 @@ export default function HomePage() {
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   const [docs, setDocs] = useState<Doc[]>([]);
-  const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
-  const selectedDoc = docs.find((d) => d.id === selectedDocId);
-  const activePreviewDoc = selectedDoc || (docs.length > 0 ? docs[0] : null);
-  const backgroundDoc = selectedDoc
-    ? docs.find((d) => d.id !== selectedDoc.id) || null
+  const [selectedDocIds, setSelectedDocIds] = useState<string[]>([]);
+  const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
+  const selectedDocs = docs.filter((d) => selectedDocIds.includes(d.id));
+  const selectedDoc = selectedDocs.length === 1 ? selectedDocs[0] : null;
+  const selectedDocId = selectedDocs.length === 1 ? selectedDocs[0].id : null;
+  const activePreviewDoc = selectedDocs.length > 0 ? selectedDocs[0] : (docs.length > 0 ? docs[0] : null);
+  const backgroundDoc = selectedDocs.length > 0
+    ? docs.find((d) => !selectedDocIds.includes(d.id)) || null
     : docs.length > 1
     ? docs[1]
     : null;
+
+  function toggleDocSelection(id: string) {
+    setSelectedDocIds((prev) =>
+      prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id]
+    );
+  }
+
+  function selectAllDocs() {
+    setSelectedDocIds(docs.map((d) => d.id));
+  }
+
+  function clearDocSelection() {
+    setSelectedDocIds([]);
+  }
 
   const bgBadge = backgroundDoc
     ? getFileBadge(backgroundDoc.filename)
@@ -1305,7 +1345,7 @@ export default function HomePage() {
   const [profileError, setProfileError] = useState("");
 
   // RAG knobs state
-  const [topK, setTopK] = useState(4);
+  const [topK, setTopK] = useState(3);
   const [minScore, setMinScore] = useState(0.15);
 
   // All Documents Modal state
@@ -1418,7 +1458,7 @@ export default function HomePage() {
   useEffect(() => {
     if (typeof window !== "undefined") {
       const savedTopK = localStorage.getItem("findexflow_top_k");
-      if (savedTopK) setTopK(parseInt(savedTopK, 10) || 4);
+      if (savedTopK) setTopK(parseInt(savedTopK, 10) || 3);
       const savedMinScore = localStorage.getItem("findexflow_min_score");
       if (savedMinScore) {
         const parsed = parseFloat(savedMinScore);
@@ -1481,12 +1521,13 @@ export default function HomePage() {
     function handleDocClick() {
       setExportMenuOpen(false);
       setUserMenuOpen(false);
+      setScopeMenuOpen(false);
     }
-    if (exportMenuOpen || userMenuOpen) {
+    if (exportMenuOpen || userMenuOpen || scopeMenuOpen) {
       window.addEventListener("click", handleDocClick);
       return () => window.removeEventListener("click", handleDocClick);
     }
-  }, [exportMenuOpen, userMenuOpen]);
+  }, [exportMenuOpen, userMenuOpen, scopeMenuOpen]);
 
   const redirectToLogin = useCallback(() => {
     window.location.replace("/login");
@@ -1582,7 +1623,7 @@ export default function HomePage() {
         (data.messages || []).map((message: Message) => ({
           role: message.role,
           content: message.content,
-          sources: message.sources || [],
+          sources: isAnswerNotFound(message.content) ? [] : (message.sources || []),
         }))
       );
     } catch (err) {
@@ -1663,7 +1704,12 @@ export default function HomePage() {
       dateStyle: "medium",
       timeStyle: "short",
     });
-    const filterLabel = selectedDoc ? selectedDoc.filename : "All Indexed Documents Library";
+    const filterLabel =
+      selectedDocIds.length === 1
+        ? selectedDocs[0]?.filename || "Document"
+        : selectedDocIds.length > 1
+        ? `${selectedDocIds.length} Selected Documents (${selectedDocs.map((d) => d.filename).join(", ")})`
+        : "All Indexed Documents Library";
     const sanitizedTitle =
       title
         .toLowerCase()
@@ -1752,7 +1798,7 @@ export default function HomePage() {
         md += `### 👤 User:\n\n${m.content}\n\n`;
       } else {
         md += `### ✦ FindexFlow:\n\n${m.content}\n\n`;
-        if (m.sources && m.sources.length > 0) {
+        if (m.sources && m.sources.length > 0 && !isAnswerNotFound(m.content)) {
           md += `**Sources & Citations:**\n`;
           m.sources.forEach((s) => {
             md += `- **${s.filename}** (Page ${s.page_number}): "${s.text.replace(/\n+/g, " ").trim()}"\n`;
@@ -1922,7 +1968,7 @@ export default function HomePage() {
 
     await refresh();
     if (lastUploadedDocId) {
-      setSelectedDocId(lastUploadedDocId);
+      setSelectedDocIds((prev) => Array.from(new Set([...prev, lastUploadedDocId])));
     }
     if (added || skipped) {
       setNotice(
@@ -1961,7 +2007,7 @@ export default function HomePage() {
       }
 
       setDocs((current) => current.filter((item) => item.id !== doc.id));
-      if (selectedDocId === doc.id) setSelectedDocId(null);
+      setSelectedDocIds((current) => current.filter((id) => id !== doc.id));
       setNotice(`"${doc.filename}" removed from library.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to delete document.");
@@ -2175,7 +2221,7 @@ export default function HomePage() {
       });
       if (response.ok) {
         setDocs([]);
-        setSelectedDocId(null);
+        setSelectedDocIds([]);
         setNotice("All documents have been removed from your library.");
         setSettingsOpen(false);
       }
@@ -2222,7 +2268,8 @@ export default function HomePage() {
           top_k: topK,
           minimum_score: minScore,
           conversation_id: currentConversationId,
-          document_id: selectedDocId || undefined,
+          document_id: selectedDocIds.length === 1 ? selectedDocIds[0] : undefined,
+          document_ids: selectedDocIds.length > 0 ? selectedDocIds : undefined,
         }),
       });
 
@@ -2253,6 +2300,10 @@ export default function HomePage() {
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
 
+        let accumulatedTokens = "";
+        let newSources: Source[] | null = null;
+        let doneText: string | null = null;
+
         for (const line of lines) {
           const trimmed = line.trim();
           if (!trimmed || !trimmed.startsWith("data: ")) continue;
@@ -2261,33 +2312,12 @@ export default function HomePage() {
           try {
             const data = JSON.parse(payloadStr);
             if (data.type === "sources") {
-              setMessages((current) => {
-                const updated = [...current];
-                const last = updated[updated.length - 1];
-                if (last && last.role === "assistant") {
-                  updated[updated.length - 1] = { ...last, sources: data.sources || [] };
-                }
-                return updated;
-              });
+              newSources = data.sources || [];
             } else if (data.type === "token") {
-              setMessages((current) => {
-                const updated = [...current];
-                const last = updated[updated.length - 1];
-                if (last && last.role === "assistant") {
-                  updated[updated.length - 1] = { ...last, content: last.content + data.token };
-                }
-                return updated;
-              });
+              accumulatedTokens += data.token;
             } else if (data.type === "done") {
               if (data.full_text) {
-                setMessages((current) => {
-                  const updated = [...current];
-                  const last = updated[updated.length - 1];
-                  if (last && last.role === "assistant") {
-                    updated[updated.length - 1] = { ...last, content: data.full_text };
-                  }
-                  return updated;
-                });
+                doneText = data.full_text;
               }
             } else if (data.type === "error") {
               setError(data.error || "Generation error.");
@@ -2295,6 +2325,26 @@ export default function HomePage() {
           } catch {
             // ignore
           }
+        }
+
+        if (accumulatedTokens || newSources !== null || doneText !== null) {
+          setMessages((current) => {
+            const updated = [...current];
+            const last = updated[updated.length - 1];
+            if (last && last.role === "assistant") {
+              const newContent = doneText !== null ? doneText : (last.content + accumulatedTokens);
+              const notFound = isAnswerNotFound(newContent);
+              const effectiveSources = notFound
+                ? []
+                : (newSources !== null ? newSources : last.sources);
+              updated[updated.length - 1] = {
+                ...last,
+                content: newContent,
+                sources: effectiveSources,
+              };
+            }
+            return updated;
+          });
         }
       }
 
@@ -2889,22 +2939,22 @@ export default function HomePage() {
                   </div>
 
                   <div className="recent-docs-list">
-                    {(selectedDocId
+                    {(selectedDocIds.length > 0
                       ? [
-                          ...docs.filter((d) => d.id === selectedDocId),
-                          ...docs.filter((d) => d.id !== selectedDocId),
+                          ...docs.filter((d) => selectedDocIds.includes(d.id)),
+                          ...docs.filter((d) => !selectedDocIds.includes(d.id)),
                         ]
                       : docs
                     ).slice(0, 4).map((doc) => {
                       const badge = getFileBadge(doc.filename);
-                      const isSelected = selectedDocId === doc.id;
+                      const isSelected = selectedDocIds.includes(doc.id);
 
                       return (
                         <div
                           key={doc.id}
                           className={"recent-doc-item " + (isSelected ? "recent-doc-active" : "")}
-                          onClick={() => setSelectedDocId((prev) => (prev === doc.id ? null : doc.id))}
-                          title="Click to filter chat scope"
+                          onClick={() => toggleDocSelection(doc.id)}
+                          title="Click to toggle document in search scope"
                         >
                           <span className={"file-type-badge " + badge.className}>
                             {badge.label}
@@ -3140,7 +3190,7 @@ export default function HomePage() {
                         {message.role === "assistant" && (
                           <>
                             <span className="assistant-pill-tag">✦ AI Assistant</span>
-                            {!!message.sources?.length ? (
+                            {!!message.sources?.length && !!message.content && !isAnswerNotFound(message.content) ? (
                               <span className="grounded-pill-tag" title="Verified against document citations">
                                 ✓ Grounded
                               </span>
@@ -3199,14 +3249,27 @@ export default function HomePage() {
                     </div>
 
                     {message.role === "assistant" ? (
-                      <FormattedMessage content={message.content} sources={message.sources} />
+                      message.content ? (
+                        <FormattedMessage
+                          content={message.content}
+                          sources={message.sources}
+                          isStreaming={loading && index === messages.length - 1}
+                        />
+                      ) : loading && index === messages.length - 1 ? (
+                        <div className="assistant-generating-state">
+                          <div className="generating-pulse-line">
+                            <span className="generating-pulse-dot" />
+                            <span className="generating-pulse-text">Searching documents & formulating answer...</span>
+                          </div>
+                        </div>
+                      ) : null
                     ) : (
                       <p style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.65 }}>
                         {message.content}
                       </p>
                     )}
 
-                    {!!message.sources?.length && (() => {
+                    {!!message.sources?.length && !!message.content && !isAnswerNotFound(message.content) && (() => {
                       const groupedPages = getGroupedSources(message.sources);
                       const totalPassages = message.sources.length;
                       const isExpanded = !!expandedSources[index];
@@ -3323,16 +3386,17 @@ export default function HomePage() {
                 </div>
               ))}
 
-              {loading && (
+              {loading && (!messages.length || messages[messages.length - 1].role !== "assistant") && (
                 <div className="chat-bubble chat-bubble-assistant">
                   <div className="bubble-avatar">
                     <img src="/logo.png" alt="FindexFlow" style={{ width: 22, height: 22, objectFit: "contain" }} />
                   </div>
                   <div className="bubble-content-card">
-                    <div className="typing-dots">
-                      <span />
-                      <span />
-                      <span />
+                    <div className="assistant-generating-state">
+                      <div className="generating-pulse-line">
+                        <span className="generating-pulse-dot" />
+                        <span className="generating-pulse-text">Searching documents & formulating answer...</span>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -3356,8 +3420,10 @@ export default function HomePage() {
                 rows={1}
                 placeholder={
                   docs.length
-                    ? selectedDoc
-                      ? `Ask about "${selectedDoc.filename}"...`
+                    ? selectedDocIds.length === 1
+                      ? `Ask about "${selectedDocs[0]?.filename}"...`
+                      : selectedDocIds.length > 1
+                      ? `Ask about ${selectedDocIds.length} selected documents...`
                       : "Ask anything about your documents..."
                     : "Upload a document to start asking questions..."
                 }
@@ -3386,13 +3452,19 @@ export default function HomePage() {
                   </svg>
                 </button>
 
-                {selectedDoc && (
+                {selectedDocIds.length > 0 && (
                   <div
                     className="composer-filter-chip"
-                    title="Searching only inside this document. Click ✕ to search all documents."
-                    onClick={() => setSelectedDocId(null)}
+                    title={
+                      selectedDocIds.length === 1
+                        ? `Searching only inside "${selectedDocs[0]?.filename}". Click ✕ to search all documents.`
+                        : `Searching inside ${selectedDocIds.length} selected documents (${selectedDocs.map((d) => d.filename).join(", ")}). Click ✕ to search all documents.`
+                    }
+                    onClick={clearDocSelection}
                   >
-                    <span>Filter: 📄 {selectedDoc.filename.length > 20 ? selectedDoc.filename.slice(0, 18) + "…" : selectedDoc.filename}</span>
+                    <span>
+                      Filter: {selectedDocIds.length === 1 ? `📄 ${selectedDocs[0]?.filename.length > 20 ? selectedDocs[0]?.filename.slice(0, 18) + "…" : selectedDocs[0]?.filename}` : `📚 ${selectedDocIds.length} Docs Selected`}
+                    </span>
                     <span className="filter-chip-close">✕ (All Docs)</span>
                   </div>
                 )}
@@ -3400,20 +3472,76 @@ export default function HomePage() {
 
               {/* RIGHT GROUP: SCOPE / MIC / SEND */}
               <div className="composer-bottom-right">
-                {docs.length > 1 && !selectedDoc && (
-                  <select
-                    className="composer-scope-dropdown"
-                    value={selectedDocId || ""}
-                    onChange={(e) => setSelectedDocId(e.target.value || null)}
-                    title="Search scope"
-                  >
-                    <option value="">All Documents ({docs.length})</option>
-                    {docs.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.filename.length > 18 ? d.filename.slice(0, 16) + "…" : d.filename}
-                      </option>
-                    ))}
-                  </select>
+                {docs.length > 1 && (
+                  <div style={{ position: "relative" }}>
+                    <button
+                      type="button"
+                      className="composer-scope-dropdown"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setScopeMenuOpen((prev) => !prev);
+                      }}
+                      title="Select documents to search within"
+                      style={{ display: "flex", alignItems: "center", gap: 5 }}
+                    >
+                      <span>
+                        {selectedDocIds.length === 0
+                          ? `All Docs (${docs.length})`
+                          : selectedDocIds.length === 1
+                          ? `1 Doc: ${selectedDocs[0]?.filename.length > 12 ? selectedDocs[0]?.filename.slice(0, 10) + "…" : selectedDocs[0]?.filename}`
+                          : `${selectedDocIds.length} Docs Selected`}
+                      </span>
+                      <span style={{ fontSize: 9 }}>▾</span>
+                    </button>
+
+                    {scopeMenuOpen && (
+                      <div className="scope-dropdown-menu" onClick={(e) => e.stopPropagation()}>
+                        <div className="scope-dropdown-header">
+                          <span>Search Scope</span>
+                          <div style={{ display: "flex", gap: 6 }}>
+                            <button
+                              type="button"
+                              className="scope-action-btn"
+                              onClick={() => {
+                                clearDocSelection();
+                                setNotice("Searching across all documents.");
+                              }}
+                            >
+                              All
+                            </button>
+                            <button
+                              type="button"
+                              className="scope-action-btn"
+                              onClick={() => {
+                                selectAllDocs();
+                                setNotice("Selected all documents.");
+                              }}
+                            >
+                              Select All
+                            </button>
+                          </div>
+                        </div>
+                        <div className="scope-dropdown-list">
+                          {docs.map((d) => {
+                            const isChecked = selectedDocIds.includes(d.id);
+                            return (
+                              <label key={d.id} className="scope-dropdown-item">
+                                <input
+                                  type="checkbox"
+                                  checked={isChecked}
+                                  onChange={() => toggleDocSelection(d.id)}
+                                />
+                                <span className="scope-item-name" title={d.filename}>
+                                  {d.filename}
+                                </span>
+                                <span className="scope-item-badge">{d.page_count}p</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </div>
                 )}
 
                 {/* MICROPHONE BUTTON */}
@@ -3589,11 +3717,26 @@ export default function HomePage() {
                 </select>
               </div>
 
+              {/* MULTI-SELECT ACTION BAR */}
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", background: "var(--bg-card)", borderRadius: 10, border: "1px solid var(--border-subtle)", marginBottom: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 600, color: "var(--navy-dark)" }}>
+                  {selectedDocIds.length === 0 ? "Searching all documents" : `${selectedDocIds.length} of ${docs.length} documents selected`}
+                </span>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <button type="button" className="btn-secondary" style={{ padding: "4px 10px", fontSize: 11 }} onClick={selectAllDocs}>
+                    Select All
+                  </button>
+                  <button type="button" className="btn-secondary" style={{ padding: "4px 10px", fontSize: 11 }} onClick={clearDocSelection}>
+                    Clear (All Docs)
+                  </button>
+                </div>
+              </div>
+
               {/* DOCUMENTS LIST */}
               <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "50vh", overflowY: "auto", paddingRight: 4 }}>
                 {filteredDocs.map((d) => {
                   const badge = getFileBadge(d.filename);
-                  const isSelected = selectedDocId === d.id;
+                  const isSelected = selectedDocIds.includes(d.id);
                   return (
                     <div
                       key={d.id}
@@ -3606,8 +3749,19 @@ export default function HomePage() {
                         border: isSelected ? "2px solid #3b82f6" : "1px solid var(--border-subtle)",
                         background: isSelected ? "rgba(59, 130, 246, 0.08)" : "var(--bg-card)",
                         transition: "all 0.15s ease",
+                        cursor: "pointer",
                       }}
+                      onClick={() => toggleDocSelection(d.id)}
                     >
+                      <input
+                        type="checkbox"
+                        checked={isSelected}
+                        onChange={(e) => {
+                          e.stopPropagation();
+                          toggleDocSelection(d.id);
+                        }}
+                        style={{ cursor: "pointer", width: 16, height: 16, accentColor: "#3b82f6" }}
+                      />
                       <div className={"file-type-badge " + badge.className}>
                         {badge.label}
                       </div>
@@ -3619,7 +3773,7 @@ export default function HomePage() {
                           </strong>
                           {isSelected && (
                             <span style={{ fontSize: 10, fontWeight: 700, color: "#3b82f6", background: "rgba(59, 130, 246, 0.15)", padding: "1px 6px", borderRadius: 4 }}>
-                              Active Filter
+                              Selected
                             </span>
                           )}
                         </div>
@@ -3628,18 +3782,21 @@ export default function HomePage() {
                         </div>
                       </div>
 
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
                           className="btn-secondary"
-                          style={{ padding: "6px 12px", fontSize: 11.5, borderRadius: 8 }}
-                          onClick={() => {
-                            setSelectedDocId(isSelected ? null : d.id);
-                            setAllDocsOpen(false);
-                            setNotice(isSelected ? "Document filter removed." : `Filtered chat to "${d.filename}"`);
+                          style={{
+                            padding: "6px 12px",
+                            fontSize: 11.5,
+                            borderRadius: 8,
+                            background: isSelected ? "rgba(59, 130, 246, 0.15)" : undefined,
+                            borderColor: isSelected ? "#3b82f6" : undefined,
+                            color: isSelected ? "#3b82f6" : undefined,
                           }}
+                          onClick={() => toggleDocSelection(d.id)}
                         >
-                          {isSelected ? "Clear Filter" : "Select & Chat"}
+                          {isSelected ? "✓ Selected" : "+ Select"}
                         </button>
 
                         <button
