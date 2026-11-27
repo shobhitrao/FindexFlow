@@ -1530,6 +1530,71 @@ input:-webkit-autofill:active {
   color: #ffffff;
 }
 
+/* Export Dropdown Group */
+.export-menu-container {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.thread-export-main-btn {
+  border-top-right-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  border-right: none !important;
+}
+.thread-export-arrow-btn {
+  border-top-left-radius: 0 !important;
+  border-bottom-left-radius: 0 !important;
+  padding: 7px 8px !important;
+  font-size: 11px !important;
+}
+.export-dropdown-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: 0;
+  background: #ffffff;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.1), 0 8px 10px -6px rgba(0, 0, 0, 0.1);
+  padding: 6px;
+  min-width: 220px;
+  z-index: 100;
+  animation: fadeInDown 0.15s ease-out;
+}
+.export-dropdown-item {
+  width: 100%;
+  text-align: left;
+  padding: 8px 10px;
+  font-size: 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-primary);
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transition: background 0.15s ease;
+}
+.export-dropdown-item:hover {
+  background: #f1f5f9;
+}
+.export-dropdown-item strong {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--navy-dark);
+}
+.export-dropdown-item small {
+  display: block;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 1px;
+}
+.export-item-icon {
+  font-size: 16px;
+  flex-shrink: 0;
+}
+
 .chat-bubble {
   display: flex;
   gap: 14px;
@@ -3295,6 +3360,21 @@ input:-webkit-autofill:active {
 }
 [data-theme="dark"] .thread-new-chat-btn:hover:not(:disabled) {
   background: #1d4ed8;
+}
+
+[data-theme="dark"] .export-dropdown-menu {
+  background: #131d2e;
+  border-color: #24344d;
+  box-shadow: 0 14px 35px rgba(0, 0, 0, 0.6);
+}
+[data-theme="dark"] .export-dropdown-item:hover {
+  background: #1a273c;
+}
+[data-theme="dark"] .export-dropdown-item strong {
+  color: #f1f5f9;
+}
+[data-theme="dark"] .export-dropdown-item small {
+  color: #94a3b8;
 }
 
 [data-theme="dark"] .bubble-avatar {

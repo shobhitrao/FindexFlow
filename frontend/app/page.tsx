@@ -550,11 +550,703 @@ function FormattedMessage({ content, sources }: { content: string; sources?: Sou
   return <div className="formatted-message">{elements}</div>;
 }
 
+// ==========================================================
+// EXECUTIVE PDF GENERATION HELPERS
+// ==========================================================
+function escapePdfHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+function formatPdfInline(text: string): string {
+  if (!text) return "";
+  let s = escapePdfHtml(text);
+  // Bold: **text**
+  s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+  // Italic: *text*
+  s = s.replace(/(?<!\*)\*([^*]+?)\*(?!\*)/g, "<em>$1</em>");
+  // Inline code: `code`
+  s = s.replace(/`([^`]+)`/g, '<code class="pdf-inline-code">$1</code>');
+  // Citations: [Page X], [X], or 【X†...】
+  s = s.replace(/(?:【(\d+)(?:[†‡][^】]*)?】|\[(?:Page\s*)?(\d+)\])/gi, (_m, p1, p2) => {
+    const num = p1 || p2;
+    return `<span class="pdf-citation-tag">Page ${num}</span>`;
+  });
+  return s;
+}
+
+function markdownToPdfHtml(content: string): string {
+  if (!content) return "";
+  const lines = content.split("\n");
+  const htmlParts: string[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Fenced Code Block
+    if (trimmed.startsWith("```")) {
+      const lang = escapePdfHtml(trimmed.slice(3).trim());
+      const codeLines: string[] = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) {
+        codeLines.push(lines[i]);
+        i++;
+      }
+      if (i < lines.length) i++;
+      htmlParts.push(`
+        <div class="pdf-code-block page-break-avoid">
+          ${lang ? `<div class="pdf-code-lang">${lang}</div>` : ""}
+          <pre><code>${escapePdfHtml(codeLines.join("\n"))}</code></pre>
+        </div>
+      `);
+      continue;
+    }
+
+    // Markdown Table
+    if (trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.includes("|", 1)) {
+      const tableLines: string[] = [];
+      while (i < lines.length) {
+        const cur = lines[i].trim();
+        if (cur.startsWith("|") && cur.endsWith("|")) {
+          tableLines.push(cur);
+          i++;
+        } else {
+          break;
+        }
+      }
+      if (tableLines.length >= 2) {
+        const parseRow = (r: string) =>
+          r
+            .replace(/^\|/, "")
+            .replace(/\|$/, "")
+            .split("|")
+            .map((c) => c.trim());
+        const headerCells = parseRow(tableLines[0]);
+        const dataRows: string[][] = [];
+        for (let j = 1; j < tableLines.length; j++) {
+          if (tableLines[j].replace(/[\s|:-]/g, "").length === 0) continue;
+          dataRows.push(parseRow(tableLines[j]));
+        }
+        let tblHtml = `<div class="pdf-table-wrapper page-break-avoid"><table class="pdf-table"><thead><tr>`;
+        headerCells.forEach((h) => {
+          tblHtml += `<th>${formatPdfInline(h)}</th>`;
+        });
+        tblHtml += `</tr></thead><tbody>`;
+        dataRows.forEach((row) => {
+          tblHtml += `<tr>`;
+          row.forEach((cell) => {
+            tblHtml += `<td>${formatPdfInline(cell)}</td>`;
+          });
+          tblHtml += `</tr>`;
+        });
+        tblHtml += `</tbody></table></div>`;
+        htmlParts.push(tblHtml);
+        continue;
+      }
+    }
+
+    // Trailing References list suppressor
+    const lower = trimmed.toLowerCase();
+    if (
+      lower === "reference:" ||
+      lower === "references:" ||
+      lower === "sources:" ||
+      lower === "bibliography:" ||
+      lower === "## references" ||
+      lower === "### references" ||
+      lower === "## sources" ||
+      lower === "### sources"
+    ) {
+      break;
+    }
+
+    // "Not found in documents" notice
+    if (
+      lower.includes("could not find the answer in the uploaded documents") ||
+      lower.includes("not found in the uploaded documents") ||
+      lower.includes("no relevant excerpts were found in the uploaded documents") ||
+      lower.includes("no information found in the uploaded documents")
+    ) {
+      htmlParts.push(`
+        <div class="pdf-not-found-card page-break-avoid">
+          <div class="pdf-not-found-badge">DOCUMENT SEARCH NOTICE</div>
+          <div class="pdf-not-found-title">⚠️ I could not find the answer in the uploaded documents.</div>
+          <p class="pdf-not-found-desc">The indexed pages in your uploaded documents do not contain passages matching this inquiry.</p>
+        </div>
+      `);
+      i++;
+      continue;
+    }
+
+    // Badges
+    if (
+      trimmed.startsWith("**Document-Based Answer**") ||
+      trimmed.startsWith("### Document-Based Answer") ||
+      trimmed.startsWith("## Document-Based Answer")
+    ) {
+      htmlParts.push(`
+        <div class="pdf-section-badge pdf-badge-doc">
+          <span>📘</span> <strong>Document-Based Answer</strong> — Grounded in uploaded document
+        </div>
+      `);
+      i++;
+      continue;
+    }
+    if (
+      trimmed.startsWith("**General Knowledge**") ||
+      trimmed.startsWith("### General Knowledge") ||
+      trimmed.startsWith("## General Knowledge")
+    ) {
+      htmlParts.push(`
+        <div class="pdf-section-badge pdf-badge-gk">
+          <span>🌐</span> <strong>General Knowledge</strong> — Supplemental context
+        </div>
+      `);
+      i++;
+      continue;
+    }
+
+    // Headings
+    const headingMatch = trimmed.match(/^(#{1,6})\s+(.*)$/);
+    if (headingMatch) {
+      const level = headingMatch[1].length;
+      const headingText = formatPdfInline(headingMatch[2].trim());
+      const tag = level === 1 ? "h2" : level === 2 ? "h3" : level === 3 ? "h4" : "h5";
+      htmlParts.push(`<${tag} class="pdf-heading pdf-h${level}">${headingText}</${tag}>`);
+      i++;
+      continue;
+    }
+
+    // Bullet lists
+    if (/^[-*•]\s+/.test(trimmed)) {
+      const listItems: string[] = [];
+      while (i < lines.length && /^[-*•]\s+/.test(lines[i].trim())) {
+        listItems.push(lines[i].trim().replace(/^[-*•]\s+/, ""));
+        i++;
+      }
+      let ulHtml = `<ul class="pdf-bullet-list">`;
+      listItems.forEach((li) => {
+        ulHtml += `<li>${formatPdfInline(li)}</li>`;
+      });
+      ulHtml += `</ul>`;
+      htmlParts.push(ulHtml);
+      continue;
+    }
+
+    // Numbered lists
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const listItems: string[] = [];
+      while (i < lines.length && /^\d+\.\s+/.test(lines[i].trim())) {
+        listItems.push(lines[i].trim().replace(/^\d+\.\s+/, ""));
+        i++;
+      }
+      let olHtml = `<ol class="pdf-num-list">`;
+      listItems.forEach((li) => {
+        olHtml += `<li>${formatPdfInline(li)}</li>`;
+      });
+      olHtml += `</ol>`;
+      htmlParts.push(olHtml);
+      continue;
+    }
+
+    // Standard paragraph
+    htmlParts.push(`<p class="pdf-paragraph">${formatPdfInline(line)}</p>`);
+    i++;
+  }
+
+  return htmlParts.join("\n");
+}
+
+function generateChatPdfHtml({
+  title,
+  dateStr,
+  filterLabel,
+  messages,
+  userDisplayName,
+}: {
+  title: string;
+  dateStr: string;
+  filterLabel: string;
+  messages: Message[];
+  userDisplayName: string;
+}): string {
+  const userCount = messages.filter((m) => m.role === "user").length;
+  const assistantCount = messages.filter((m) => m.role === "assistant").length;
+  const groundedCount = messages.filter(
+    (m) => m.role === "assistant" && m.sources && m.sources.length > 0
+  ).length;
+
+  let messagesHtml = "";
+  messages.forEach((m, idx) => {
+    const isUser = m.role === "user";
+    if (isUser) {
+      messagesHtml += `
+        <div class="pdf-msg-card pdf-msg-user page-break-avoid">
+          <div class="pdf-msg-header">
+            <div class="pdf-msg-sender">
+              <span class="pdf-avatar-icon">👤</span>
+              <span>${escapePdfHtml(userDisplayName || "User")}</span>
+            </div>
+            <span class="pdf-msg-num">#${idx + 1}</span>
+          </div>
+          <div class="pdf-msg-body pdf-user-text">
+            ${escapePdfHtml(m.content)}
+          </div>
+        </div>
+      `;
+    } else {
+      const hasSources = !!m.sources && m.sources.length > 0;
+      const isNotFound =
+        m.content?.toLowerCase().includes("could not find the answer in the uploaded documents") ||
+        m.content?.toLowerCase().includes("not found in the uploaded documents");
+
+      let sourcesHtml = "";
+      if (hasSources && m.sources) {
+        sourcesHtml += `
+          <div class="pdf-sources-section page-break-avoid">
+            <div class="pdf-sources-header">
+              <span>📌</span> <strong>Verified Document Sources &amp; Citations</strong> (${m.sources.length} passage${m.sources.length > 1 ? "s" : ""}):
+            </div>
+            <div class="pdf-sources-list">
+        `;
+        m.sources.forEach((s) => {
+          sourcesHtml += `
+            <div class="pdf-source-card">
+              <div class="pdf-source-top">
+                <span class="pdf-source-filename">📄 ${escapePdfHtml(s.filename)}</span>
+                <span class="pdf-source-page">Page ${s.page_number}</span>
+              </div>
+              <div class="pdf-source-quote">“${escapePdfHtml(s.text.replace(/\n+/g, " ").trim())}”</div>
+            </div>
+          `;
+        });
+        sourcesHtml += `
+            </div>
+          </div>
+        `;
+      }
+
+      messagesHtml += `
+        <div class="pdf-msg-card pdf-msg-assistant page-break-avoid">
+          <div class="pdf-msg-header">
+            <div class="pdf-msg-sender">
+              <span class="pdf-avatar-icon">✦</span>
+              <span>FindexFlow Assistant</span>
+              ${
+                hasSources
+                  ? `<span class="pdf-grounded-pill">✓ Grounded in Document</span>`
+                  : isNotFound
+                  ? `<span class="pdf-not-grounded-pill">⚠️ Not In Documents</span>`
+                  : ""
+              }
+            </div>
+            <span class="pdf-msg-num">#${idx + 1}</span>
+          </div>
+          <div class="pdf-msg-body">
+            ${markdownToPdfHtml(m.content)}
+            ${sourcesHtml}
+          </div>
+        </div>
+      `;
+    }
+  });
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>FindexFlow - ${escapePdfHtml(title)}</title>
+  <style>
+    @page {
+      size: A4 portrait;
+      margin: 15mm 12mm 16mm 12mm;
+    }
+    * {
+      box-sizing: border-box;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+      color: #0f172a;
+      background: #ffffff;
+      margin: 0;
+      padding: 0;
+      font-size: 13px;
+      line-height: 1.6;
+    }
+    .pdf-container {
+      max-width: 820px;
+      margin: 0 auto;
+      padding: 10px 0;
+    }
+    .pdf-header {
+      border-bottom: 2px solid #0f172a;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-end;
+    }
+    .pdf-brand-title {
+      font-size: 22px;
+      font-weight: 800;
+      color: #0b192c;
+      letter-spacing: -0.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .pdf-brand-sub {
+      font-size: 12px;
+      color: #64748b;
+      font-weight: 500;
+      margin-top: 3px;
+    }
+    .pdf-header-badge {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      color: #4338ca;
+      background: #eef2ff;
+      border: 1px solid #c7d2fe;
+      padding: 4px 10px;
+      border-radius: 6px;
+    }
+    .pdf-meta-box {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      padding: 12px 16px;
+      margin-bottom: 22px;
+      font-size: 12px;
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 8px 20px;
+    }
+    .pdf-meta-item strong {
+      color: #475569;
+      font-weight: 600;
+    }
+    .pdf-meta-item span {
+      color: #0f172a;
+      font-weight: 500;
+    }
+    .page-break-avoid {
+      break-inside: avoid !important;
+      page-break-inside: avoid !important;
+    }
+    .pdf-msg-card {
+      border: 1px solid #e2e8f0;
+      border-radius: 8px;
+      margin-bottom: 16px;
+      overflow: hidden;
+    }
+    .pdf-msg-user {
+      background: #f8fafc;
+      border-left: 4px solid #3b82f6;
+    }
+    .pdf-msg-assistant {
+      background: #ffffff;
+      border-left: 4px solid #4f46e5;
+    }
+    .pdf-msg-header {
+      padding: 7px 14px;
+      background: rgba(0, 0, 0, 0.025);
+      border-bottom: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11.5px;
+      font-weight: 700;
+    }
+    .pdf-msg-sender {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .pdf-msg-user .pdf-msg-sender {
+      color: #1d4ed8;
+    }
+    .pdf-msg-assistant .pdf-msg-sender {
+      color: #3730a3;
+    }
+    .pdf-msg-num {
+      color: #94a3b8;
+      font-size: 10.5px;
+      font-weight: 500;
+    }
+    .pdf-msg-body {
+      padding: 12px 14px;
+      color: #1e293b;
+      font-size: 12.5px;
+      line-height: 1.6;
+    }
+    .pdf-user-text {
+      white-space: pre-wrap;
+      font-weight: 500;
+      color: #0f172a;
+    }
+    .pdf-grounded-pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 12px;
+      background: #ecfdf5;
+      color: #047857;
+      border: 1px solid #a7f3d0;
+      margin-left: 6px;
+    }
+    .pdf-not-grounded-pill {
+      font-size: 10px;
+      font-weight: 600;
+      padding: 1px 7px;
+      border-radius: 12px;
+      background: #fffbeb;
+      color: #b45309;
+      border: 1px solid #fde68a;
+      margin-left: 6px;
+    }
+    .pdf-paragraph {
+      margin: 0 0 10px 0;
+    }
+    .pdf-paragraph:last-child {
+      margin-bottom: 0;
+    }
+    .pdf-heading {
+      color: #0f172a;
+      font-weight: 700;
+      margin: 14px 0 6px 0;
+    }
+    .pdf-h1, .pdf-h2 {
+      font-size: 15px;
+      border-bottom: 1px solid #e2e8f0;
+      padding-bottom: 3px;
+    }
+    .pdf-h3 { font-size: 14px; }
+    .pdf-h4, .pdf-h5 { font-size: 13px; }
+    .pdf-bullet-list, .pdf-num-list {
+      margin: 6px 0 10px 0;
+      padding-left: 20px;
+    }
+    .pdf-bullet-list li, .pdf-num-list li {
+      margin-bottom: 4px;
+    }
+    .pdf-inline-code {
+      background: #f1f5f9;
+      color: #0f172a;
+      padding: 1px 5px;
+      border-radius: 4px;
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: 11px;
+      border: 1px solid #e2e8f0;
+    }
+    .pdf-citation-tag {
+      display: inline-block;
+      background: #eef2ff;
+      color: #4338ca;
+      border: 1px solid #c7d2fe;
+      border-radius: 4px;
+      padding: 0 5px;
+      font-size: 10px;
+      font-weight: 600;
+      margin: 0 2px;
+    }
+    .pdf-section-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      margin: 10px 0;
+    }
+    .pdf-badge-doc {
+      background: #eff6ff;
+      color: #1d4ed8;
+      border: 1px solid #bfdbfe;
+    }
+    .pdf-badge-gk {
+      background: #f0fdf4;
+      color: #15803d;
+      border: 1px solid #bbf7d0;
+    }
+    .pdf-code-block {
+      background: #0f172a;
+      color: #f8fafc;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin: 10px 0;
+      overflow-x: auto;
+    }
+    .pdf-code-lang {
+      color: #94a3b8;
+      font-size: 9.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 4px;
+    }
+    .pdf-code-block pre {
+      margin: 0;
+      font-family: 'Consolas', 'Courier New', monospace;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+    .pdf-table-wrapper {
+      margin: 12px 0;
+      overflow-x: auto;
+    }
+    .pdf-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 11.5px;
+    }
+    .pdf-table th, .pdf-table td {
+      border: 1px solid #cbd5e1;
+      padding: 6px 10px;
+      text-align: left;
+    }
+    .pdf-table th {
+      background: #f1f5f9;
+      font-weight: 700;
+      color: #1e293b;
+    }
+    .pdf-not-found-card {
+      background: #fffbeb;
+      border: 1px solid #fde68a;
+      border-radius: 6px;
+      padding: 10px 12px;
+      margin: 10px 0;
+    }
+    .pdf-not-found-badge {
+      font-size: 9.5px;
+      font-weight: 700;
+      color: #b45309;
+      letter-spacing: 0.5px;
+    }
+    .pdf-not-found-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #92400e;
+      margin: 3px 0;
+    }
+    .pdf-not-found-desc {
+      font-size: 11.5px;
+      color: #a16207;
+      margin: 0;
+    }
+    .pdf-sources-section {
+      margin-top: 14px;
+      padding-top: 10px;
+      border-top: 1px dashed #cbd5e1;
+    }
+    .pdf-sources-header {
+      font-size: 11px;
+      font-weight: 700;
+      color: #4338ca;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+      margin-bottom: 8px;
+    }
+    .pdf-source-card {
+      background: #f8fafc;
+      border: 1px solid #e2e8f0;
+      border-radius: 6px;
+      padding: 7px 10px;
+      margin-bottom: 6px;
+      font-size: 11px;
+    }
+    .pdf-source-top {
+      display: flex;
+      justify-content: space-between;
+      font-weight: 600;
+      color: #0f172a;
+      margin-bottom: 3px;
+    }
+    .pdf-source-page {
+      background: #e0e7ff;
+      color: #3730a3;
+      padding: 1px 6px;
+      border-radius: 4px;
+      font-size: 10px;
+    }
+    .pdf-source-quote {
+      color: #475569;
+      font-style: italic;
+      line-height: 1.45;
+    }
+    .pdf-footer {
+      margin-top: 30px;
+      padding-top: 12px;
+      border-top: 1px solid #e2e8f0;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: #94a3b8;
+    }
+  </style>
+</head>
+<body>
+  <div class="pdf-container">
+    <div class="pdf-header">
+      <div>
+        <div class="pdf-brand-title">
+          <span>✦</span> FindexFlow
+        </div>
+        <div class="pdf-brand-sub">Enterprise AI Document Intelligence &amp; RAG System</div>
+      </div>
+      <div class="pdf-header-badge">Executive Conversation Report</div>
+    </div>
+
+    <div class="pdf-meta-box page-break-avoid">
+      <div class="pdf-meta-item">
+        <strong>Conversation Title:</strong> <span>${escapePdfHtml(title)}</span>
+      </div>
+      <div class="pdf-meta-item">
+        <strong>Export Date &amp; Time:</strong> <span>${escapePdfHtml(dateStr)}</span>
+      </div>
+      <div class="pdf-meta-item">
+        <strong>Document Scope Filter:</strong> <span>${escapePdfHtml(filterLabel)}</span>
+      </div>
+      <div class="pdf-meta-item">
+        <strong>Exchanges:</strong> <span>${messages.length} messages (${userCount} questions, ${assistantCount} responses • ${groundedCount} grounded)</span>
+      </div>
+    </div>
+
+    <div class="pdf-transcript">
+      ${messagesHtml}
+    </div>
+
+    <div class="pdf-footer page-break-avoid">
+      <div>FindexFlow • Confidential &amp; Grounded AI Intelligence</div>
+      <div>Exported for ${escapePdfHtml(userDisplayName || "Authenticated User")}</div>
+    </div>
+  </div>
+</body>
+</html>`;
+}
+
 export default function HomePage() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [authError, setAuthError] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
   const [docs, setDocs] = useState<Doc[]>([]);
   const [selectedDocId, setSelectedDocId] = useState<string | null>(null);
@@ -788,6 +1480,18 @@ export default function HomePage() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  // CLOSE MENUS ON OUTSIDE CLICK
+  useEffect(() => {
+    function handleDocClick() {
+      setExportMenuOpen(false);
+      setUserMenuOpen(false);
+    }
+    if (exportMenuOpen || userMenuOpen) {
+      window.addEventListener("click", handleDocClick);
+      return () => window.removeEventListener("click", handleDocClick);
+    }
+  }, [exportMenuOpen, userMenuOpen]);
+
   const redirectToLogin = useCallback(() => {
     window.location.replace("/login");
   }, []);
@@ -951,6 +1655,89 @@ export default function HomePage() {
       console.error("Rename failed", err);
     } finally {
       setEditingConvId(null);
+    }
+  }
+
+  // EXPORT CHAT AS PDF (.pdf)
+  function exportChatAsPDF() {
+    if (!messages.length) return;
+    const activeConv = conversations.find((c) => c.id === activeConversationId);
+    const title = activeConv?.title || "Conversation";
+    const dateStr = new Date().toLocaleString("en-US", {
+      dateStyle: "medium",
+      timeStyle: "short",
+    });
+    const filterLabel = selectedDoc ? selectedDoc.filename : "All Indexed Documents Library";
+    const sanitizedTitle =
+      title
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "") || "chat";
+
+    setNotice("📄 Preparing PDF export... Select 'Save as PDF' in the print preview.");
+
+    const htmlContent = generateChatPdfHtml({
+      title,
+      dateStr,
+      filterLabel,
+      messages,
+      userDisplayName: user?.display_name || "User",
+    });
+
+    try {
+      const iframe = document.createElement("iframe");
+      iframe.style.position = "fixed";
+      iframe.style.right = "0";
+      iframe.style.bottom = "0";
+      iframe.style.width = "0";
+      iframe.style.height = "0";
+      iframe.style.border = "0";
+      iframe.style.visibility = "hidden";
+      iframe.setAttribute("aria-hidden", "true");
+      document.body.appendChild(iframe);
+
+      const pri = iframe.contentWindow;
+      if (!pri) {
+        throw new Error("Iframe window not accessible");
+      }
+
+      pri.document.open();
+      pri.document.write(htmlContent);
+      pri.document.close();
+      pri.document.title = `findexflow-${sanitizedTitle}`;
+
+      setTimeout(() => {
+        try {
+          pri.focus();
+          pri.print();
+        } catch (err) {
+          console.warn("Iframe print invocation failed, falling back to popup", err);
+          const win = window.open("", "_blank");
+          if (win) {
+            win.document.write(htmlContent);
+            win.document.title = `findexflow-${sanitizedTitle}`;
+            win.document.close();
+            win.focus();
+            win.print();
+          }
+        } finally {
+          setTimeout(() => {
+            if (document.body.contains(iframe)) {
+              document.body.removeChild(iframe);
+            }
+          }, 30000);
+        }
+      }, 300);
+    } catch (err) {
+      console.error("PDF generation failed, falling back to window", err);
+      const win = window.open("", "_blank");
+      if (win) {
+        win.document.write(htmlContent);
+        win.document.title = `findexflow-${sanitizedTitle}`;
+        win.document.close();
+        win.focus();
+        win.print();
+      }
     }
   }
 
@@ -2262,15 +3049,63 @@ export default function HomePage() {
                 </div>
 
                 <div className="thread-actions-group">
-                  <button
-                    type="button"
-                    className="thread-action-btn"
-                    title="Export chat as Markdown (.md)"
-                    onClick={exportChatAsMarkdown}
-                    disabled={!messages.length}
-                  >
-                    📥 Export Chat
-                  </button>
+                  <div className="export-menu-container">
+                    <button
+                      type="button"
+                      className="thread-action-btn thread-export-main-btn"
+                      title="Export chat as PDF (.pdf)"
+                      onClick={exportChatAsPDF}
+                      disabled={!messages.length}
+                    >
+                      📄 Export PDF
+                    </button>
+                    <button
+                      type="button"
+                      className="thread-action-btn thread-export-arrow-btn"
+                      title="More export options"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setExportMenuOpen((prev) => !prev);
+                      }}
+                      disabled={!messages.length}
+                      aria-label="Export options"
+                    >
+                      ▾
+                    </button>
+                    {exportMenuOpen && (
+                      <div className="export-dropdown-menu" onClick={(e) => e.stopPropagation()}>
+                        <button
+                          type="button"
+                          className="export-dropdown-item"
+                          onClick={() => {
+                            setExportMenuOpen(false);
+                            exportChatAsPDF();
+                          }}
+                        >
+                          <span className="export-item-icon">📄</span>
+                          <div>
+                            <strong>Export as PDF (.pdf)</strong>
+                            <small>Executive formatted transcript</small>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className="export-dropdown-item"
+                          onClick={() => {
+                            setExportMenuOpen(false);
+                            exportChatAsMarkdown();
+                          }}
+                        >
+                          <span className="export-item-icon">📝</span>
+                          <div>
+                            <strong>Export as Markdown (.md)</strong>
+                            <small>Plain text document format</small>
+                          </div>
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     className="thread-action-btn thread-new-chat-btn"
