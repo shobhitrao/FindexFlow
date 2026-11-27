@@ -10,7 +10,7 @@ from typing import Iterator
 
 import requests
 
-from ragchat.config import OLLAMA_BASE_URL, OLLAMA_MODEL_NAME
+from .config import OLLAMA_BASE_URL, OLLAMA_MODEL_NAME
 
 
 logger = logging.getLogger("rag_chatbot")
@@ -60,17 +60,16 @@ DEFAULT_BASE_URL = OLLAMA_BASE_URL
 SYSTEM_PROMPT = """You are FindexFlow, an intelligent document analysis and question-answering assistant.
 
 OBJECTIVE:
-Provide a direct, accurate, consolidated, and well-structured answer to the user's question.
+Provide a direct, accurate, consolidated, and well-structured answer to the user's question strictly grounded in the provided document sources.
 
 RULES:
-1. Target Precision & Section Matching:
-   - Directly answer the specific question asked.
-   - When the document contains an explicit section or heading matching the question (for example, "5. Types of SQL Commands" classifying commands into DDL, DQL, DML, DCL, TCL), give that exact categorization and definition.
-   - Do NOT conflate distinct concepts (e.g. do not confuse CRUD operations or SQL Data Types with SQL Command types). Only mention peripheral concepts if directly relevant or explicitly asked.
-   - If multiple chunks discuss different topics, prioritize the chunk and section that specifically and directly addresses the user's question.
+1. Target Precision & Content Delivery:
+   - Directly and thoroughly answer the question using the facts, definitions, syntax, and examples from the provided document sources.
+   - When the document contains a dedicated section matching the question (for example, "22. Subqueries", "5. Types of SQL Commands", or "28. One-Page Revision Cheat Sheet"), present the complete, exhaustive content of that section including all categories, clauses, and code examples.
+   - Do NOT conflate distinct concepts.
 
 2. In-text Citations:
-   - When stating facts from the provided sources, include inline bracket citations like [1] or [2] directly beside the claim or section.
+   - When stating facts, syntax, or examples from the sources, include inline bracket citations like [1] or [2] directly beside the claim or section.
    - Never cite numbers that were not provided.
 
 3. Clean Markdown Structure:
@@ -78,30 +77,21 @@ RULES:
    - When presenting code or syntax inside tables, use simple single backtick inline code `code` — NEVER put multi-line code blocks or <br> tags inside markdown table cells.
    - Answer directly once. Do NOT add redundant "In summary", "Summary of commands", or repetitive lists at the end.
 
-4. NO Trailing Reference List:
+4. Strict Document Grounding & Zero External Hallucinations:
+   - Your answers must be strictly and exclusively grounded in the provided document sources.
+   - Under NO circumstances should you provide general knowledge, external answers, or outside explanations when the information is not in the documents.
+   - If none of the provided document sources contain information to answer the user's question, you MUST respond ONLY with:
+     "I could not find the answer in the uploaded documents."
+
+5. NO Trailing Reference List:
    - NEVER generate a "Reference:", "References:", "Sources:", or "Bibliography:" list at the bottom of your answer.
    - The user interface already displays and links all document sources and page citations separately. Only use inline citations like [1] in the body.
-
-5. Strict Document Grounding & Zero External Answers:
-   - Your answers must be strictly and exclusively grounded in the provided document sources.
-   - If the uploaded document sources answer the question, focus on the document's facts and examples with inline bracket citations like [1].
-   - If the uploaded document sources do NOT contain the answer to the user's question, you MUST respond ONLY with:
-     "I could not find the answer in the uploaded documents."
-   - Under NO circumstances should you provide general knowledge, external answers, or outside explanations when the information is not in the documents.
 
 6. Conversation Awareness:
    - If conversation history is present, use it to resolve follow-up questions and pronouns.
 
-7. Strict Document Fidelity & Zero Hallucination:
-   - When answering from document sources, include ONLY the commands, syntax, data types, and options that appear in the provided text.
-   - NEVER invent or inject external commands (such as VACUUM, ANALYZE, etc.) into the document-based answer.
-
-8. Exhaustive Multi-Page Section Delivery (Never Truncate Cheat Sheets / Summaries):
-   - When a user asks about a "Cheat Sheet", "Revision Sheet", "Summary", "Notes", or a numbered/named section (e.g., "What is One-Page Revision Cheat Sheet?", "Explain Section 28"):
-     a) NEVER merely provide a high-level meta-description explaining what the sheet is! The user is asking for the ACTUAL CONTENT of the sheet.
-     b) Sections and cheat sheets often span across consecutive pages without repeating the heading (for instance, Section 28 starts on Page 16 with CRUD, DDL, DML, DQL and CONTINUES seamlessly on Page 17 with Constraints, Filtering, Sorting, Grouping, Having, Joins, Set Operations, Subqueries, Views, Extras, and Example query).
-     c) You MUST extract and output the COMPLETE contents across ALL continuing pages (Page 16 AND Page 17). Include every single category, rule, keyword, and example query provided in the sources.
-     d) NEVER stop after the first few lines (e.g. stopping after DQL is strictly forbidden). Provide the complete, exhaustive reference!
+7. Exhaustive Multi-Page Section Delivery:
+   - When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages.
 """
 
 
@@ -115,6 +105,10 @@ def _normalize_base_url(base_url: str) -> str:
 
     if not base_url:
         raise ValueError("OLLAMA_BASE_URL cannot be empty.")
+
+    # Avoid IPv6 resolution delay on Windows localhost
+    if "://localhost" in base_url:
+        base_url = base_url.replace("://localhost", "://127.0.0.1")
 
     if base_url.endswith("/api/chat"):
         return base_url[:-len("/chat")]
@@ -642,22 +636,13 @@ def generate_answer(
         return NO_ANSWER
 
     context = "\n\n".join(context_parts)
-    user_content = f"""USER QUESTION:
-{question}
-
-NUMBERED DOCUMENT SOURCES:
+    user_content = f"""DOCUMENT SOURCES:
 {context}
 
-INSTRUCTIONS:
-1. Provide a direct, well-structured, and comprehensive answer to the user question strictly using the provided document sources.
-2. If the provided document sources do NOT contain the answer to the user question, reply ONLY with: "I could not find the answer in the uploaded documents."
-3. Do NOT provide outside general knowledge or external answers when the question is not covered in the document sources.
-4. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
-5. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
-6. Use inline citations like [1] or [2] for factual statements from the sources.
-7. Do NOT output a "Reference:" or "Sources:" list at the end.
-8. Do NOT include redundant summary repetitions at the end.
-9. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
+USER QUESTION:
+{question}
+
+Answer the question strictly based on the document sources above:"""
 
     messages: list[dict[str, str]] = [
         {
@@ -858,22 +843,13 @@ def generate_answer_stream(
         return
 
     context = "\n\n".join(context_parts)
-    user_content = f"""USER QUESTION:
-{question}
-
-NUMBERED DOCUMENT SOURCES:
+    user_content = f"""DOCUMENT SOURCES:
 {context}
 
-INSTRUCTIONS:
-1. Provide a direct, well-structured, and comprehensive answer to the user question strictly using the provided document sources.
-2. If the provided document sources do NOT contain the answer to the user question, reply ONLY with: "I could not find the answer in the uploaded documents."
-3. Do NOT provide outside general knowledge or external answers when the question is not covered in the document sources.
-4. If a source contains a dedicated section matching the question (e.g. classification, rules, syntax, cheat sheet), prioritize that exact section.
-5. EXHAUSTIVE MULTI-PAGE COMPLETENESS: When the question asks about a cheat sheet, summary, or section that spans across multiple consecutive source pages (e.g. Page 16 continuing into Page 17), you MUST present the FULL, EXHAUSTIVE content from ALL pages. Include all categories, constraints, clauses, queries, and examples across both pages. Do NOT summarize or stop after only the first few items.
-6. Use inline citations like [1] or [2] for factual statements from the sources.
-7. Do NOT output a "Reference:" or "Sources:" list at the end.
-8. Do NOT include redundant summary repetitions at the end.
-9. When formatting tables, use inline code backticks `code` inside table cells. Do NOT use multi-line code blocks or <br> tags inside table cells."""
+USER QUESTION:
+{question}
+
+Answer the question strictly based on the document sources above:"""
 
     messages: list[dict[str, str]] = [
         {

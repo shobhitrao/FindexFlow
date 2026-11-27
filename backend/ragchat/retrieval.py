@@ -54,20 +54,42 @@ _FRAMEWORK_WORDS = {
 }
 
 
-def _tokenize(text: str, filter_stops: bool = True) -> list[str]:
-    """Tokenize text while preserving technical terms and filtering stop words."""
+def _stem(token: str) -> str:
+    """Lightweight English stemmer for SQL and technical keywords (plurals and common suffixes)."""
+    t = token.lower()
+    if len(t) <= 3:
+        return t
+    if t.endswith("ies") and len(t) > 4:
+        return t[:-3] + "y"
+    if t.endswith("es") and len(t) > 3:
+        if t.endswith(("shes", "ches", "sses", "xes", "zes")):
+            return t[:-2]
+        return t[:-1]
+    if t.endswith("s") and not t.endswith("ss") and len(t) > 3:
+        return t[:-1]
+    return t
+
+
+def _tokenize(text: str, filter_stops: bool = True, stem: bool = False) -> list[str]:
+    """Tokenize text while preserving technical terms, stripping punctuation, and filtering stop words."""
 
     if not isinstance(text, str):
         return []
 
-    tokens = re.findall(
+    raw_tokens = re.findall(
         r"[a-zA-Z0-9_+#.-]+",
         text.lower(),
     )
+    tokens = []
+    for t in raw_tokens:
+        clean = t.strip(".,;:!?()[]{}'\"`~\\/")
+        if clean:
+            tokens.append(_stem(clean) if stem else clean)
+
     if filter_stops:
         filtered = [t for t in tokens if t not in _BM25_STOP_WORDS]
-        # Never let stop-word filtering starve short technical queries
-        return filtered if len(filtered) >= 2 else tokens
+        # Keep non-stopword tokens if any exist; only fallback if query consists entirely of stop words
+        return filtered if filtered else tokens
     return tokens
 
 
@@ -75,14 +97,14 @@ def _bm25_scores(
     query: str,
     documents: list[str],
 ) -> np.ndarray:
-    """Calculate BM25 relevance scores with term coordination and framework calibration."""
+    """Calculate BM25 relevance scores with term coordination, stemming, and framework calibration."""
 
     document_tokens = [
-        _tokenize(document)
+        _tokenize(document, stem=True)
         for document in documents
     ]
 
-    query_tokens = _tokenize(query)
+    query_tokens = _tokenize(query, stem=True)
 
     if not document_tokens or not query_tokens:
         return np.zeros(len(documents), dtype=np.float32)
@@ -336,14 +358,19 @@ def retrieve(
 
     if len(q_words) >= 2:
         exact_phrase = clean_q
-        bigrams = [" ".join(q_words[i : i + 2]) for i in range(len(q_words) - 1)]
+        meaningful_bigrams = [
+            " ".join(q_words[i : i + 2])
+            for i in range(len(q_words) - 1)
+            if any(w not in _BM25_STOP_WORDS for w in q_words[i : i + 2])
+        ]
+        has_significant_word = any(w not in _BM25_STOP_WORDS for w in q_words)
         for idx, text in enumerate(candidate_texts):
             lower_text = text.lower()
-            if exact_phrase in lower_text:
+            if has_significant_word and exact_phrase in lower_text:
                 phrase_boost[idx] += 4.0
-            else:
-                matched_bigrams = sum(1 for bg in bigrams if bg in lower_text)
-                phrase_boost[idx] += (matched_bigrams / len(bigrams)) * 1.5
+            elif meaningful_bigrams:
+                matched_bigrams = sum(1 for bg in meaningful_bigrams if bg in lower_text)
+                phrase_boost[idx] += (matched_bigrams / len(meaningful_bigrams)) * 1.5
 
     effective_keyword_scores = keyword_scores + phrase_boost
 
