@@ -1301,10 +1301,10 @@ export default function HomePage() {
   const sampleQA = activePreviewDoc
     ? getDocSampleQA(activePreviewDoc.filename, activePreviewDoc.page_count)
     : {
-        question: "Explain normalization in simple terms",
-        answer: "Normalization is a process of organizing data in a database to reduce redundancy...",
-        page: 45,
-        sources: ["Page 45", "Page 46", "Page 52"],
+        question: "What can FindexFlow do with my documents?",
+        answer: "FindexFlow indexes your PDFs and documents to answer complex questions, synthesize key takeaways, and provide verified page citations with zero outside hallucinations...",
+        page: 2,
+        sources: ["Page 1", "Page 2", "Page 4"],
       };
 
   const [messages, setMessages] = useState<Message[]>([]);
@@ -2851,11 +2851,11 @@ export default function HomePage() {
                           {bgBadge.label}
                         </span>
                         <b style={{ fontSize: 11, color: "#0c2340", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
-                          {backgroundDoc ? backgroundDoc.filename : "DBMS Notes.pdf"}
+                          {backgroundDoc ? backgroundDoc.filename : "Sample_Research_Report.pdf"}
                         </b>
                       </div>
                       <small style={{ fontSize: 9.5, color: "#64748b" }}>
-                        {backgroundDoc ? `${backgroundDoc.page_count} page${backgroundDoc.page_count === 1 ? "" : "s"}` : "320 pages"}
+                        {backgroundDoc ? `${backgroundDoc.page_count} page${backgroundDoc.page_count === 1 ? "" : "s"}` : "24 pages"}
                       </small>
                     </div>
 
@@ -2865,11 +2865,11 @@ export default function HomePage() {
                           <img src="/logo.png" alt="FindexFlow" style={{ width: 16, height: 16, objectFit: "contain" }} />
                         </div>
                         <div className="float-card-title">
-                          <b title={activePreviewDoc ? activePreviewDoc.filename : "DBMS Notes.pdf"}>
-                            {activePreviewDoc ? (activePreviewDoc.filename.length > 24 ? activePreviewDoc.filename.slice(0, 22) + "…" : activePreviewDoc.filename) : "DBMS Notes.pdf"}
+                          <b title={activePreviewDoc ? activePreviewDoc.filename : "FindexFlow_Quickstart_Guide.pdf"}>
+                            {activePreviewDoc ? (activePreviewDoc.filename.length > 24 ? activePreviewDoc.filename.slice(0, 22) + "…" : activePreviewDoc.filename) : "FindexFlow_Quickstart_Guide.pdf"}
                           </b>
                           <small>
-                            {activePreviewDoc ? `${activePreviewDoc.page_count} page${activePreviewDoc.page_count === 1 ? "" : "s"}` : "320 pages"}
+                            {activePreviewDoc ? `${activePreviewDoc.page_count} page${activePreviewDoc.page_count === 1 ? "" : "s"}` : "12 pages"}
                             {selectedDoc && " • Active Filter"}
                           </small>
                         </div>
