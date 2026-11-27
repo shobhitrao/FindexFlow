@@ -267,9 +267,13 @@ async def protect_session_requests(request: Request, call_next):
 # ============================================================
 
 async def get_current_user(request: Request) -> dict[str, Any]:
-    """Resolve the authenticated user from the HTTP-only cookie."""
+    """Resolve the authenticated user from the HTTP-only cookie or Authorization header."""
 
     token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
 
     if not token:
         raise HTTPException(
@@ -376,6 +380,7 @@ async def register(
     return {
         "status": "registered",
         "user": public_user(user),
+        "token": token,
     }
 
 
@@ -423,6 +428,7 @@ async def login(
     return {
         "status": "logged_in",
         "user": public_user(user),
+        "token": token,
     }
 
 
@@ -434,6 +440,10 @@ async def logout(
     """Revoke the current session."""
 
     token = request.cookies.get(SESSION_COOKIE_NAME)
+    if not token:
+        auth_header = request.headers.get("authorization", "")
+        if auth_header.lower().startswith("bearer "):
+            token = auth_header[7:].strip()
 
     if token:
         await run_in_threadpool(

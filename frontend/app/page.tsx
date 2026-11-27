@@ -19,6 +19,22 @@ const API = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
 ).replace(/\/$/, "");
 
+function authFetch(url: string, init: RequestInit = {}): Promise<Response> {
+  const token =
+    typeof window !== "undefined"
+      ? localStorage.getItem("findexflow_token")
+      : null;
+  const headers = new Headers(init.headers || {});
+  if (token && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${token}`);
+  }
+  return fetch(url, {
+    ...init,
+    credentials: "include",
+    headers,
+  });
+}
+
 type User = {
   id: string;
   email: string;
@@ -1530,14 +1546,16 @@ export default function HomePage() {
   }, [exportMenuOpen, userMenuOpen, scopeMenuOpen]);
 
   const redirectToLogin = useCallback(() => {
+    if (typeof window !== "undefined") {
+      localStorage.removeItem("findexflow_token");
+    }
     window.location.replace("/login");
   }, []);
 
   // LOAD CONVERSATIONS
   async function loadConversations() {
     try {
-      const response = await fetch(API + "/api/conversations", {
-        credentials: "include",
+      const response = await authFetch(API + "/api/conversations", {
         cache: "no-store",
       });
 
@@ -1558,9 +1576,8 @@ export default function HomePage() {
   // CREATE CONVERSATION
   async function createConversation(clearMessages = false): Promise<string | null> {
     try {
-      const response = await fetch(API + "/api/conversations", {
+      const response = await authFetch(API + "/api/conversations", {
         method: "POST",
-        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ title: "New conversation" }),
       });
@@ -1605,9 +1622,9 @@ export default function HomePage() {
     setActiveTab("conversations");
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         API + "/api/conversations/" + encodeURIComponent(id),
-        { credentials: "include", cache: "no-store" }
+        { cache: "no-store" }
       );
 
       if (response.status === 401) {
@@ -1636,9 +1653,9 @@ export default function HomePage() {
     if (!confirmed) return;
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         API + "/api/conversations/" + encodeURIComponent(id),
-        { method: "DELETE", credentials: "include" }
+        { method: "DELETE" }
       );
 
       if (response.status === 401) {
@@ -1667,11 +1684,10 @@ export default function HomePage() {
     }
 
     try {
-      const response = await fetch(
+      const response = await authFetch(
         API + "/api/conversations/" + encodeURIComponent(id),
         {
           method: "PATCH",
-          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ title: trimmed }),
         }
@@ -1833,8 +1849,8 @@ export default function HomePage() {
   const refresh = useCallback(async () => {
     try {
       const [docRes, healthRes] = await Promise.all([
-        fetch(API + "/api/documents", { credentials: "include", cache: "no-store" }),
-        fetch(API + "/api/health", { cache: "no-store" }),
+        authFetch(API + "/api/documents", { cache: "no-store" }),
+        authFetch(API + "/api/health", { cache: "no-store" }),
       ]);
 
       if (docRes.status === 401) {
@@ -1864,9 +1880,8 @@ export default function HomePage() {
 
     async function verifySession() {
       try {
-        const response = await fetch(API + "/api/auth/me", {
+        const response = await authFetch(API + "/api/auth/me", {
           method: "GET",
-          credentials: "include",
           cache: "no-store",
         });
 
@@ -1899,13 +1914,18 @@ export default function HomePage() {
   // LOGOUT
   async function logout() {
     try {
-      await fetch(API + "/api/auth/logout", {
+      await authFetch(API + "/api/auth/logout", {
         method: "POST",
-        credentials: "include",
       });
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("findexflow_token");
+      }
       setUser(null);
       window.location.replace("/login");
     } catch (e) {
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("findexflow_token");
+      }
       setError(e instanceof Error ? e.message : "Failed to sign out.");
     }
   }
@@ -1938,9 +1958,8 @@ export default function HomePage() {
       form.append("file", file);
 
       try {
-        const response = await fetch(API + "/api/documents/upload", {
+        const response = await authFetch(API + "/api/documents/upload", {
           method: "POST",
-          credentials: "include",
           body: form,
         });
 
@@ -1996,9 +2015,9 @@ export default function HomePage() {
 
     setError("");
     try {
-      const response = await fetch(
+      const response = await authFetch(
         API + "/api/documents/" + encodeURIComponent(doc.id),
-        { method: "DELETE", credentials: "include" }
+        { method: "DELETE" }
       );
 
       if (response.status === 401) {
@@ -2109,9 +2128,8 @@ export default function HomePage() {
 
     setPasswordLoading(true);
     try {
-      const response = await fetch(API + "/api/auth/change-password", {
+      const response = await authFetch(API + "/api/auth/change-password", {
         method: "POST",
-        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           current_password: currentPassword,
@@ -2149,9 +2167,8 @@ export default function HomePage() {
 
     setProfileLoading(true);
     try {
-      const response = await fetch(API + "/api/auth/profile", {
+      const response = await authFetch(API + "/api/auth/profile", {
         method: "PATCH",
-        credentials: "include",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ display_name: trimmed }),
       });
@@ -2176,9 +2193,8 @@ export default function HomePage() {
     if (!confirmed) return;
 
     try {
-      await fetch(API + "/api/auth/logout-all", {
+      await authFetch(API + "/api/auth/logout-all", {
         method: "POST",
-        credentials: "include",
       });
       redirectToLogin();
     } catch {
@@ -2192,9 +2208,8 @@ export default function HomePage() {
     if (!confirmed) return;
 
     try {
-      const response = await fetch(API + "/api/conversations/clear", {
+      const response = await authFetch(API + "/api/conversations/clear", {
         method: "DELETE",
-        credentials: "include",
       });
       if (response.ok) {
         setConversations([]);
@@ -2215,9 +2230,8 @@ export default function HomePage() {
     if (!confirmed) return;
 
     try {
-      const response = await fetch(API + "/api/documents/clear", {
+      const response = await authFetch(API + "/api/documents/clear", {
         method: "DELETE",
-        credentials: "include",
       });
       if (response.ok) {
         setDocs([]);
@@ -2258,9 +2272,8 @@ export default function HomePage() {
         throw new Error("Failed to create conversation.");
       }
 
-      const response = await fetch(API + "/api/chat/stream", {
+      const response = await authFetch(API + "/api/chat/stream", {
         method: "POST",
-        credentials: "include",
         headers: { "Content-Type": "application/json" },
         signal: controller.signal,
         body: JSON.stringify({

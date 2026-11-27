@@ -141,6 +141,9 @@ export default function LoginPage() {
       }
 
       if (typeof window !== "undefined") {
+        if (data.token) {
+          localStorage.setItem("findexflow_token", data.token);
+        }
         if (rememberMe && email) {
           localStorage.setItem("findexflow_remember_email", email.trim());
         } else {
@@ -371,6 +374,9 @@ export default function LoginPage() {
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               autoComplete="email"
+              autoCapitalize="none"
+              autoCorrect="off"
+              spellCheck={false}
               required
             />
           </label>
