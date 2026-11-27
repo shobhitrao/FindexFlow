@@ -1,9 +1,17 @@
 from __future__ import annotations
 
+import os
+import sys
 import tempfile
 import sqlite3
 from pathlib import Path
 
+# Add backend directory to sys.path
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+import ragchat.storage as storage
 from ragchat.storage import (
     connection,
     create_user,
@@ -18,6 +26,8 @@ from ragchat.storage import (
 
 def run_audit():
     print("=== STARTING SECURITY & ISOLATION AUDIT ===")
+    storage.DATABASE_URL = ""
+    storage.initialize_database()
 
     # 1. SQL Injection resilience test
     with connection() as conn:

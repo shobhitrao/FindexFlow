@@ -15,8 +15,18 @@ os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "1")
 os.environ.setdefault("NUMEXPR_NUM_THREADS", "1")
 os.environ.setdefault("TORCH_NUM_THREADS", "1")
 
-from contextlib import asynccontextmanager
+import sys
 from pathlib import Path
+
+# Add backend directory to sys.path to ensure 'ragchat' resolves seamlessly
+BACKEND_DIR = Path(__file__).resolve().parent
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+REPO_ROOT = BACKEND_DIR.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from contextlib import asynccontextmanager
 from typing import Any
 
 from fastapi import (

@@ -10,8 +10,15 @@ import json
 import logging
 import os
 import re
+import sys
 import time
+from pathlib import Path
 from typing import Any
+
+# Add backend directory to sys.path
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
 
 # Ensure lightweight embedder is active for fast local testing
 os.environ.setdefault("EMBEDDING_ENGINE", "lightweight")

@@ -1,6 +1,16 @@
 
+import os
+import sys
 import tempfile
 from pathlib import Path
+
+# Add backend directory to sys.path
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+# Ensure isolated local test mode
+os.environ["DATABASE_URL"] = ""
 
 import numpy as np
 import ragchat.storage as storage
@@ -12,6 +22,7 @@ def run_test():
         test_dir = Path(temp_dir)
         storage.DATA_DIR = test_dir
         storage.DATABASE_PATH = test_dir / "test.sqlite3"
+        storage.DATABASE_URL = ""
 
         storage.initialize_database()
         print("1. Temporary database initialized: PASS")

@@ -7,14 +7,20 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 
-PROJECT_DIR = Path(__file__).resolve().parents[1]
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+PROJECT_DIR = Path(__file__).resolve().parents[2]
 
 # Load Neon and local environment variables (.env.local overrides/supplements .env)
 load_dotenv(PROJECT_DIR / ".env.local")
 load_dotenv(PROJECT_DIR / ".env")
+load_dotenv(BACKEND_DIR / ".env.local")
+load_dotenv(BACKEND_DIR / ".env")
 
-DATA_DIR = PROJECT_DIR / "data"
-DATABASE_PATH = DATA_DIR / "rag_chatbot.sqlite3"
+DATA_DIR = Path(os.getenv("DATA_DIR", str(BACKEND_DIR / "data")))
+if not DATA_DIR.exists() and (PROJECT_DIR / "data").exists():
+    DATA_DIR = PROJECT_DIR / "data"
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+DATABASE_PATH = Path(os.getenv("DATABASE_PATH", str(DATA_DIR / "rag_chatbot.sqlite3")))
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 
 # Neon Object Storage settings (S3-compatible)

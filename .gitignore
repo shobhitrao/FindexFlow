@@ -48,6 +48,8 @@ frontend/tsconfig.tsbuildinfo
 *.db-*
 data/*
 !data/.gitkeep
+backend/data/*
+!backend/data/.gitkeep
 
 # Uploaded documents & private user uploads (protect against accidental commit of user files)
 *.pdf

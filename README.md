@@ -150,16 +150,68 @@ The backend server will run at **`http://localhost:8000`**. You can verify healt
 
 ---
 
+## 📂 Project Structure
+
+```
+rag-chatbot/
+├── backend/                   # Python FastAPI Backend & RAG Engine
+│   ├── ragchat/               # Core intelligence (chunking, embeddings, retrieval, storage)
+│   │   ├── chunker.py         # Token-aware text chunker with overlap
+│   │   ├── config.py          # Centralized configuration & environment loader
+│   │   ├── document_loader.py # Unified PDF, DOCX, TXT, MD loader
+│   │   ├── embeddings.py      # HuggingFace & lightweight sentence transformers
+│   │   ├── generator.py       # Ollama SSE streaming response generator
+│   │   ├── ingest.py          # Document indexing and vector storage pipeline
+│   │   ├── object_storage.py  # S3 / Neon object storage integration
+│   │   ├── pdf_loader.py      # PDF parsing and page-level metadata extractor
+│   │   ├── retrieval.py       # Dense vector search + BM25 Reciprocal Rank Fusion
+│   │   └── storage.py         # User auth, sessions, SQLite/Neon storage layer
+│   ├── data/                  # Local SQLite database & persistence
+│   │   ├── .gitkeep
+│   │   └── rag_chatbot.sqlite3
+│   ├── tests/                 # Automated test harnesses and benchmark reports
+│   │   ├── test_auth_isolation.py
+│   │   ├── test_security_audit.py
+│   │   ├── test_live_cloud_e2e.py
+│   │   ├── evaluate_rag_quality.py
+│   │   ├── baseline_evaluation_report.json
+│   │   └── improved_evaluation_report.json
+│   ├── main.py                # FastAPI HTTP & SSE application entrypoint
+│   └── __init__.py
+├── frontend/                  # Next.js 16.4.3 (App Router) + React 19 + TypeScript
+│   ├── app/                   # App routes (chat workspace, auth, layout, styles)
+│   │   ├── login/page.tsx     # Authentication and sign-in portal
+│   │   ├── globals.css        # Kinetic motion design system & dark mode themes
+│   │   ├── layout.tsx         # Root HTML layout and font loading
+│   │   └── page.tsx           # Full interactive chat workspace
+│   ├── public/                # Static assets (logo, branding icons)
+│   ├── neon.ts                # Neon configuration
+│   ├── next.config.ts         # Next.js configuration and API proxies
+│   ├── package.json           # Frontend dependencies & npm scripts
+│   ├── tsconfig.json          # TypeScript compiler configuration
+│   └── vercel.json            # Vercel deployment headers
+├── docs/                      # Project documentation, audit reports & interview guides
+│   ├── AUDIT_REPORT.md
+│   ├── FindexFlow_Interview_Preparation_Notes.html
+│   └── FindexFlow_Interview_Preparation_Notes.pdf
+├── render.yaml                # Render cloud deployment specification
+├── requirements.txt           # Python dependencies for cloud & local setup
+├── .env.example               # Environment variables template
+└── README.md                  # Project overview and setup instructions
+```
+
+---
+
 ## 🧪 Testing & Verification
 
 Run the automated test suites to verify system security, authentication isolation, and frontend compilation:
 
 ```bash
 # 1. Run multi-tenant authentication and document isolation tests
-.venv\Scripts\python.exe test_auth_isolation.py
+python backend/tests/test_auth_isolation.py
 
 # 2. Run security audit suite (SQLi, IDOR, Token Hashing, Traversal checks)
-.venv\Scripts\python.exe test_security_audit.py
+python backend/tests/test_security_audit.py
 
 # 3. Verify Next.js production build
 cd frontend
