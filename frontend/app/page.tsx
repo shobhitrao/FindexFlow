@@ -2714,16 +2714,35 @@ export default function HomePage() {
 
                 {/* FORMAT PILLS */}
                 <div style={{ display: "flex", gap: 6 }}>
-                  {(["all", "pdf", "doc", "txt", "md"] as const).map((fmt) => (
-                    <button
-                      key={fmt}
-                      type="button"
-                      className={`doc-filter-pill ${docFormatFilter === fmt ? "doc-filter-pill-active" : ""}`}
-                      onClick={() => setDocFormatFilter(fmt)}
-                    >
-                      {fmt.toUpperCase()}
-                    </button>
-                  ))}
+                  {(["all", "pdf", "doc", "txt", "md"] as const).map((fmt) => {
+                    const isActive = docFormatFilter === fmt;
+                    return (
+                      <button
+                        key={fmt}
+                        type="button"
+                        className={`doc-filter-pill ${isActive ? "doc-filter-pill-active" : ""}`}
+                        onClick={() => setDocFormatFilter(fmt)}
+                        style={{
+                          background: isActive
+                            ? (theme === "dark" ? "#4f46e5" : "#2563eb")
+                            : (theme === "dark" ? "#172235" : "#f1f5f9"),
+                          color: isActive
+                            ? "#ffffff"
+                            : (theme === "dark" ? "#94a3b8" : "#475569"),
+                          borderColor: isActive
+                            ? (theme === "dark" ? "#6366f1" : "#3b82f6")
+                            : (theme === "dark" ? "#24344d" : "#cbd5e1"),
+                          boxShadow: isActive
+                            ? (theme === "dark"
+                                ? "0 4px 16px rgba(99, 102, 241, 0.5)"
+                                : "0 4px 14px rgba(37, 99, 235, 0.35)")
+                            : "none",
+                        }}
+                      >
+                        {fmt.toUpperCase()}
+                      </button>
+                    );
+                  })}
                 </div>
 
                 {/* SORT SELECT */}
