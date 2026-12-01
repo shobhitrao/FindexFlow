@@ -3195,71 +3195,67 @@ export default function HomePage() {
                   </div>
 
                   <div className="bubble-content-card">
-                    <div className="bubble-sender-name">
-                      <div className="sender-meta-group">
-                        <span className="sender-name-text">
-                          {message.role === "user" ? user?.display_name || "You" : "FindexFlow"}
-                        </span>
-                        {message.role === "assistant" && (
-                          <>
-                            <span className="assistant-pill-tag">✦ AI Assistant</span>
-                            {!!message.sources?.length && !!message.content && !isAnswerNotFound(message.content) ? (
-                              <span className="grounded-pill-tag" title="Verified against document citations">
-                                ✓ Grounded
+                    {message.role === "assistant" && (
+                      <div className="bubble-sender-name">
+                        <div className="sender-meta-group">
+                          <span className="sender-name-text">FindexFlow</span>
+                          <span className="assistant-pill-tag">✦ AI Assistant</span>
+                          {!!message.sources?.length && !!message.content && !isAnswerNotFound(message.content) ? (
+                            <span className="grounded-pill-tag" title="Verified against document citations">
+                              ✓ Grounded
+                            </span>
+                          ) : (
+                            (message.content?.toLowerCase().includes("could not find the answer in the uploaded documents") ||
+                             message.content?.toLowerCase().includes("not found in the uploaded documents")) && (
+                              <span className="ungrounded-pill-tag" title="No matching document excerpt found">
+                                ⚠️ Not In Documents
                               </span>
-                            ) : (
-                              (message.content?.toLowerCase().includes("could not find the answer in the uploaded documents") ||
-                               message.content?.toLowerCase().includes("not found in the uploaded documents")) && (
-                                <span className="ungrounded-pill-tag" title="No matching document excerpt found">
-                                  ⚠️ Not In Documents
-                                </span>
-                              )
-                            )}
-                          </>
-                        )}
-                      </div>
-
-                      {message.role === "assistant" && message.content && (
-                        <div className="message-toolbar-actions">
-                          <button
-                            type="button"
-                            className="copy-btn"
-                            onClick={() => void copyToClipboard(message.content, index)}
-                            title="Copy full response"
-                          >
-                            {copiedIndex === index ? "✓ Copied" : "📋 Copy"}
-                          </button>
-
-                          <button
-                            type="button"
-                            className={`reaction-btn ${messageReactions[index] === "like" ? "active-like" : ""}`}
-                            onClick={() => handleReaction(index, "like")}
-                            title="Helpful response"
-                          >
-                            👍
-                          </button>
-                          <button
-                            type="button"
-                            className={`reaction-btn ${messageReactions[index] === "dislike" ? "active-dislike" : ""}`}
-                            onClick={() => handleReaction(index, "dislike")}
-                            title="Needs improvement"
-                          >
-                            👎
-                          </button>
-
-                          {index === messages.length - 1 && !loading && (
-                            <button
-                              type="button"
-                              className="regenerate-mini-btn"
-                              onClick={() => void regenerateLastResponse()}
-                              title="Regenerate this response"
-                            >
-                              🔄 Retry
-                            </button>
+                            )
                           )}
                         </div>
-                      )}
-                    </div>
+
+                        {message.content && (
+                          <div className="message-toolbar-actions">
+                            <button
+                              type="button"
+                              className="copy-btn"
+                              onClick={() => void copyToClipboard(message.content, index)}
+                              title="Copy full response"
+                            >
+                              {copiedIndex === index ? "✓ Copied" : "📋 Copy"}
+                            </button>
+
+                            <button
+                              type="button"
+                              className={`reaction-btn ${messageReactions[index] === "like" ? "active-like" : ""}`}
+                              onClick={() => handleReaction(index, "like")}
+                              title="Helpful response"
+                            >
+                              👍
+                            </button>
+                            <button
+                              type="button"
+                              className={`reaction-btn ${messageReactions[index] === "dislike" ? "active-dislike" : ""}`}
+                              onClick={() => handleReaction(index, "dislike")}
+                              title="Needs improvement"
+                            >
+                              👎
+                            </button>
+
+                            {index === messages.length - 1 && !loading && (
+                              <button
+                                type="button"
+                                className="regenerate-mini-btn"
+                                onClick={() => void regenerateLastResponse()}
+                                title="Regenerate this response"
+                              >
+                                🔄 Retry
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {message.role === "assistant" ? (
                       message.content ? (
@@ -3277,7 +3273,7 @@ export default function HomePage() {
                         </div>
                       ) : null
                     ) : (
-                      <p style={{ whiteSpace: "pre-wrap", fontSize: 14, lineHeight: 1.65 }}>
+                      <p className="user-bubble-text">
                         {message.content}
                       </p>
                     )}
