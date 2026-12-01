@@ -11,6 +11,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   ChangeEvent,
+  DragEvent,
   FormEvent,
   KeyboardEvent,
 } from "react";
@@ -1384,6 +1385,11 @@ export default function HomePage() {
   // Abort Controller for Streaming
   const abortControllerRef = useRef<AbortController | null>(null);
 
+  // Mobile drawer & workspace drag-and-drop upload state
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const dragCounterRef = useRef(0);
+
   function openUserProfile() {
     if (user?.display_name) {
       setProfileName(user.display_name);
@@ -1534,17 +1540,33 @@ export default function HomePage() {
     }
   }
 
-  // KEYBOARD SHORTCUT (CTRL + K)
+  // KEYBOARD SHORTCUTS (CTRL + K, ESCAPE)
   useEffect(() => {
     function handleKeyDown(e: globalThis.KeyboardEvent) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
         searchInputRef.current?.focus();
+      } else if (e.key === "Escape") {
+        setAllDocsOpen(false);
+        setHowItWorksOpen(false);
+        setInsightsOpen(false);
+        setSettingsOpen(false);
+        setMobileMenuOpen(false);
+        setScopeMenuOpen(false);
+        setExportMenuOpen(false);
+        setUserMenuOpen(false);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
+
+  // AUTO-DISMISS TRANSIENT NOTICES
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(""), 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   // CLOSE MENUS ON OUTSIDE CLICK
   useEffect(() => {
@@ -1636,6 +1658,7 @@ export default function HomePage() {
     setActiveConversationId(null);
     setViewMode("chat");
     setActiveTab("conversations");
+    setMobileMenuOpen(false);
     await createConversation(true);
   }
 
@@ -1644,6 +1667,7 @@ export default function HomePage() {
     resetChatUiState();
     setViewMode("chat");
     setActiveTab("conversations");
+    setMobileMenuOpen(false);
 
     try {
       const response = await authFetch(
@@ -2452,6 +2476,36 @@ export default function HomePage() {
     }
   }
 
+  function handleWorkspaceDragEnter(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer?.types?.includes("Files")) return;
+    event.preventDefault();
+    dragCounterRef.current += 1;
+    setIsDraggingFile(true);
+  }
+
+  function handleWorkspaceDragOver(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer?.types?.includes("Files")) return;
+    event.preventDefault();
+  }
+
+  function handleWorkspaceDragLeave(event: DragEvent<HTMLDivElement>) {
+    if (!event.dataTransfer?.types?.includes("Files")) return;
+    event.preventDefault();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDraggingFile(false);
+    }
+  }
+
+  function handleWorkspaceDrop(event: DragEvent<HTMLDivElement>) {
+    event.preventDefault();
+    dragCounterRef.current = 0;
+    setIsDraggingFile(false);
+    if (event.dataTransfer?.files?.length) {
+      void uploadFiles(event.dataTransfer.files);
+    }
+  }
+
   const hasMessages = messages.length > 0;
 
   // AUTH LOADING STATE
@@ -2503,7 +2557,40 @@ export default function HomePage() {
     });
 
   return (
-    <div className="app-shell" data-theme={theme}>
+    <div
+      className="app-shell"
+      data-theme={theme}
+      onDragEnter={handleWorkspaceDragEnter}
+      onDragOver={handleWorkspaceDragOver}
+      onDragLeave={handleWorkspaceDragLeave}
+      onDrop={handleWorkspaceDrop}
+    >
+      {/* DRAG & DROP FILE UPLOAD OVERLAY */}
+      {isDraggingFile && (
+        <div className="drag-drop-overlay" aria-live="polite">
+          <div className="drag-drop-card">
+            <div className="drag-drop-icon">
+              <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+            </div>
+            <h3>Drop documents to index</h3>
+            <p>Supports PDF, Word (.docx), Text (.txt), and Markdown (.md)</p>
+          </div>
+        </div>
+      )}
+
+      {/* MOBILE SIDEBAR BACKDROP */}
+      {mobileMenuOpen && (
+        <div
+          className="sidebar-backdrop"
+          onClick={() => setMobileMenuOpen(false)}
+          aria-hidden="true"
+        />
+      )}
+
       {/* HIDDEN FILE INPUT */}
       <input
         ref={inputRef}
@@ -2515,9 +2602,9 @@ export default function HomePage() {
       />
 
       {/* ==========================================================
-          SIDEBAR (MATCHING EXACT REFERENCE DESIGN)
+          SIDEBAR (DESKTOP FIXED + MOBILE SLIDE-IN DRAWER)
       ========================================================== */}
-      <aside className="sidebar">
+      <aside className={"sidebar " + (mobileMenuOpen ? "sidebar-mobile-open" : "")}>
         {/* BRAND LOGO & TITLE */}
         <div className="brand-section">
           <div className="brand-logo-wrap">
@@ -2527,6 +2614,14 @@ export default function HomePage() {
             <h1>FindexFlow</h1>
             <span>DOCUMENT INTELLIGENCE</span>
           </div>
+          <button
+            type="button"
+            className="sidebar-mobile-close"
+            onClick={() => setMobileMenuOpen(false)}
+            aria-label="Close navigation menu"
+          >
+            ✕
+          </button>
         </div>
 
         {/* PRIMARY NAVIGATION */}
@@ -2537,6 +2632,7 @@ export default function HomePage() {
             onClick={() => {
               setActiveTab("home");
               setViewMode("dashboard");
+              setMobileMenuOpen(false);
             }}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -2552,6 +2648,7 @@ export default function HomePage() {
             onClick={() => {
               setActiveTab("documents");
               setAllDocsOpen(true);
+              setMobileMenuOpen(false);
             }}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -2566,6 +2663,7 @@ export default function HomePage() {
             className={"nav-item " + (activeTab === "conversations" ? "nav-item-active" : "")}
             onClick={() => {
               setActiveTab("conversations");
+              setMobileMenuOpen(false);
               if (messages.length > 0) {
                 setViewMode("chat");
               } else {
@@ -2585,6 +2683,7 @@ export default function HomePage() {
             onClick={() => {
               setActiveTab("library");
               setAllDocsOpen(true);
+              setMobileMenuOpen(false);
             }}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -2599,6 +2698,7 @@ export default function HomePage() {
             onClick={() => {
               setActiveTab("settings");
               setSettingsOpen(true);
+              setMobileMenuOpen(false);
               setPasswordSuccess("");
               setPasswordError("");
               setProfileSuccess("");
@@ -2763,6 +2863,20 @@ export default function HomePage() {
       <main className="main-wrapper">
         {/* TOP NAVBAR */}
         <header className="top-navbar">
+          <button
+            type="button"
+            className="nav-icon-btn mobile-menu-btn"
+            onClick={() => setMobileMenuOpen(true)}
+            aria-label="Open navigation menu"
+            title="Menu"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="3" y1="6" x2="21" y2="6" />
+              <line x1="3" y1="12" x2="21" y2="12" />
+              <line x1="3" y1="18" x2="21" y2="18" />
+            </svg>
+          </button>
+
           <div className="search-bar-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
               <circle cx="11" cy="11" r="8" />
@@ -3152,9 +3266,16 @@ export default function HomePage() {
                       {conversations.find((c) => c.id === activeConversationId)?.title || "Conversation"}
                     </h2>
                     <div className="thread-meta-row">
-                      {selectedDoc ? (
+                      {selectedDocIds.length === 1 && selectedDoc ? (
                         <span className="thread-doc-badge" title={`Filtered to ${selectedDoc.filename}`}>
                           📄 {selectedDoc.filename}
+                        </span>
+                      ) : selectedDocIds.length > 1 ? (
+                        <span
+                          className="thread-doc-badge"
+                          title={`Filtered to: ${selectedDocs.map((d) => d.filename).join(", ")}`}
+                        >
+                          📚 {selectedDocIds.length} Docs Selected
                         </span>
                       ) : (
                         <span className="thread-doc-badge">📚 All Documents Library</span>
@@ -3520,6 +3641,13 @@ export default function HomePage() {
                   </svg>
                 </button>
 
+                {uploading && (
+                  <span className="uploading-status-pill" aria-live="polite">
+                    <span className="uploading-spinner" />
+                    Indexing document...
+                  </span>
+                )}
+
                 {selectedDocIds.length > 0 && (
                   <div
                     className="composer-filter-chip"
@@ -3646,6 +3774,7 @@ export default function HomePage() {
                     className="composer-send-circle-btn"
                     disabled={!question.trim() || !docs.length}
                     aria-label="Send"
+                    title="Send message (Enter)"
                   >
                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
                       <line x1="12" y1="19" x2="12" y2="5" />
@@ -3687,7 +3816,14 @@ export default function HomePage() {
         {/* MODAL: ALL DOCUMENTS MANAGER */}
         {allDocsOpen && (
           <div className="modal-overlay" onClick={() => setAllDocsOpen(false)}>
-            <div className="modal-box modal-box-large" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 760 }}>
+            <div
+              className="modal-box modal-box-large"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Document Library"
+              onClick={(e) => e.stopPropagation()}
+              style={{ maxWidth: 760 }}
+            >
               <div className="modal-header">
                 <div>
                   <h3 style={{ margin: 0 }}>Document Library</h3>
@@ -3894,7 +4030,7 @@ export default function HomePage() {
         {/* MODAL: SEE HOW IT WORKS */}
         {howItWorksOpen && (
           <div className="modal-overlay" onClick={() => setHowItWorksOpen(false)}>
-            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-box" role="dialog" aria-modal="true" aria-label="See How It Works" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h3>See How It Works</h3>
                 <button type="button" className="modal-close-btn" onClick={() => setHowItWorksOpen(false)}>✕</button>
@@ -3920,7 +4056,7 @@ export default function HomePage() {
         {/* MODAL: LIBRARY & INSIGHTS */}
         {insightsOpen && (
           <div className="modal-overlay" onClick={() => setInsightsOpen(false)}>
-            <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-box" role="dialog" aria-modal="true" aria-label="Library and Insights" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <h3>Library & Insights</h3>
                 <button type="button" className="modal-close-btn" onClick={() => setInsightsOpen(false)}>✕</button>
@@ -3946,7 +4082,7 @@ export default function HomePage() {
         {/* MODAL: SETTINGS */}
         {settingsOpen && (
           <div className="modal-overlay" onClick={() => setSettingsOpen(false)}>
-            <div className="modal-box modal-box-large" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-box modal-box-large" role="dialog" aria-modal="true" aria-label="Settings" onClick={(e) => e.stopPropagation()}>
               <div className="modal-header">
                 <div>
                   <h3 style={{ margin: 0 }}>Settings</h3>

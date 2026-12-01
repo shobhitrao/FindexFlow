@@ -207,6 +207,7 @@ export default function LoginPage() {
       </div>
 
       <section
+        className="login-card"
         style={{
           ...styles.card,
           background: isDark ? "#131d2e" : "#ffffff",
