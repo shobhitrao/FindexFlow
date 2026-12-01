@@ -50,6 +50,10 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _now_precise() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="microseconds")
+
+
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
@@ -985,7 +989,7 @@ def save_document(
                 FROM documents
                 WHERE user_id = ?
                   AND (
-                    filename = ? COLLATE NOCASE
+                    LOWER(filename) = LOWER(?)
                     OR sha256 = ?
                   )
                 """,
@@ -1089,7 +1093,7 @@ def list_documents(user_id: str | None = None) -> list[dict]:
 
     result = [dict(row) for row in rows]
     _DOCS_CACHE[user_id] = (now, result)
-    return result
+    return [dict(d) for d in result]
 
 
 def delete_document(
@@ -1200,7 +1204,7 @@ def get_all_chunks(
 
     result = [dict(row) for row in rows]
     _CHUNKS_CACHE[cache_key] = (now, result)
-    return result
+    return [dict(c) for c in result]
 
 
 # ============================================================
@@ -1329,7 +1333,7 @@ def add_message(
         raise ValueError("user_id is required to save a message.")
 
     message_id = str(uuid.uuid4())
-    now = _now()
+    now = _now_precise()
     sources_json = json.dumps(sources or [], ensure_ascii=False)
 
     with connection() as conn:

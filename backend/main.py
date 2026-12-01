@@ -9,6 +9,7 @@ hybrid vector search, and token-by-token streaming chat.
 
 from __future__ import annotations
 
+import hmac
 import json
 import logging
 import os
@@ -108,7 +109,11 @@ logger = logging.getLogger("findexflow")
 MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
 
 SESSION_COOKIE_NAME = "findexflow_session"
-SESSION_HOURS = int(os.getenv("SESSION_HOURS", "720"))  # Default: 30 days persistent session
+try:
+    _raw_session_hours = int(os.getenv("SESSION_HOURS", "720"))
+except ValueError:
+    _raw_session_hours = 720
+SESSION_HOURS = max(1, min(_raw_session_hours, 720))  # Clamp between 1h and 30 days
 SESSION_MAX_AGE = SESSION_HOURS * 60 * 60
 
 COOKIE_SECURE = (
@@ -137,6 +142,9 @@ ALLOWED_ORIGINS = frontend_origins | {
     "https://findexflow.vercel.app",
     "https://findex-flow.vercel.app",
 }
+
+VERCEL_PREVIEW_ORIGIN_REGEX = r"^https://findex-?flow(?:-[a-z0-9-]+)?\.vercel\.app$"
+_VERCEL_PREVIEW_ORIGIN_PATTERN = re.compile(VERCEL_PREVIEW_ORIGIN_REGEX, re.IGNORECASE)
 
 
 # ============================================================
@@ -227,7 +235,7 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=sorted(ALLOWED_ORIGINS),
-    allow_origin_regex=r"https://.*\.vercel\.app",
+    allow_origin_regex=VERCEL_PREVIEW_ORIGIN_REGEX,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -249,7 +257,7 @@ async def protect_session_requests(request: Request, call_next):
         is_allowed = False
         if origin:
             clean_origin = origin.rstrip("/")
-            if clean_origin in ALLOWED_ORIGINS or clean_origin.endswith(".vercel.app"):
+            if clean_origin in ALLOWED_ORIGINS or _VERCEL_PREVIEW_ORIGIN_PATTERN.match(clean_origin):
                 is_allowed = True
 
         if not is_allowed:
@@ -504,8 +512,29 @@ async def change_password(
 @app.post("/api/auth/reset-password")
 async def reset_password(
     request: ResetPasswordRequest,
+    http_request: Request,
 ) -> dict[str, str]:
-    """Reset user password using registered email."""
+    """Reset user password when explicitly authorized via reset secret or opt-in flag."""
+    allow_unverified = (
+        os.getenv("ALLOW_UNVERIFIED_PASSWORD_RESET", "false").strip().lower()
+        in {"1", "true", "yes"}
+    )
+    reset_secret = os.getenv("PASSWORD_RESET_SECRET", "").strip()
+    provided_secret = http_request.headers.get("x-password-reset-secret", "").strip()
+
+    secret_authorized = bool(
+        reset_secret and provided_secret and hmac.compare_digest(provided_secret, reset_secret)
+    )
+
+    if not allow_unverified and not secret_authorized:
+        raise HTTPException(
+            status_code=403,
+            detail=(
+                "Unverified password reset is disabled for account security. "
+                "Please sign in and use Settings -> Security to change your password."
+            ),
+        )
+
     try:
         await run_in_threadpool(
             reset_user_password,
@@ -619,6 +648,7 @@ async def health() -> dict[str, Any]:
 
         has_groq = bool(os.getenv("GROQ_API_KEY", "").strip())
         has_openai = bool(os.getenv("OPENAI_API_KEY", "").strip())
+        active_model = models[0] if (has_groq or has_openai) and models else OLLAMA_MODEL_NAME
 
         result = {
             "status": "ok",
@@ -628,6 +658,8 @@ async def health() -> dict[str, Any]:
             ),
             "cloud_configured": has_groq or has_openai,
             "cloud_provider": "groq" if has_groq else ("openai" if has_openai else None),
+            "active_model": active_model,
+            "embedding_model": EMBEDDING_MODEL_NAME,
         }
         _last_health_check_time = now
         _last_health_check_result = result

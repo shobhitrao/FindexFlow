@@ -373,8 +373,13 @@ def check_ollama(
         return False, [], str(exc)
 
 
-def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] | None:
-    """Stream response from Groq or OpenAI if cloud API key is configured."""
+def _post_cloud_llm_with_fallback(
+    messages: list[dict],
+    *,
+    stream: bool,
+    timeout: int = 60,
+) -> requests.Response | None:
+    """Send a chat completion request to Groq or OpenAI with candidate model fallback."""
     groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
     openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
 
@@ -397,10 +402,9 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
         "model": cloud_model,
         "messages": messages,
         "temperature": 0.2,
-        "stream": True,
+        "stream": stream,
     }
 
-    # Candidate models to try in sequence if primary fails
     models_to_try = [cloud_model]
     if groq_api_key:
         for alt in [
@@ -421,12 +425,16 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
                 api_url,
                 headers=headers,
                 json=payload,
-                stream=True,
+                stream=stream,
                 timeout=timeout,
             )
             if resp.status_code == 200:
-                logger.info("Successfully connected streaming with model: %s", candidate)
-                break
+                logger.info(
+                    "Successfully connected %s with model: %s",
+                    "streaming" if stream else "completion",
+                    candidate,
+                )
+                return resp
             last_error = f"HTTP {resp.status_code}: {resp.text[:250]}"
             logger.warning(
                 "Model %s failed on cloud provider (%s). Trying next candidate...",
@@ -441,11 +449,15 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
                 last_error,
             )
 
-    if resp is None or resp.status_code != 200:
-        logger.error("All cloud LLM candidates failed. Last error: %s", last_error)
-        raise RuntimeError(f"Cloud LLM error: {last_error}")
+    logger.error("All cloud LLM candidates failed. Last error: %s", last_error)
+    raise RuntimeError(f"Cloud LLM error: {last_error}")
 
-    resp.raise_for_status()
+
+def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] | None:
+    """Stream response from Groq or OpenAI if cloud API key is configured."""
+    resp = _post_cloud_llm_with_fallback(messages, stream=True, timeout=timeout)
+    if resp is None:
+        return None
 
     def _generator():
         for line in resp.iter_lines():
@@ -473,75 +485,9 @@ def _stream_cloud_llm(messages: list[dict], timeout: int = 60) -> Iterator[str] 
 
 def _call_cloud_llm(messages: list[dict], timeout: int = 60) -> str | None:
     """Get complete response from Groq or OpenAI if cloud API key is configured."""
-    groq_api_key = os.getenv("GROQ_API_KEY", "").strip()
-    openai_api_key = os.getenv("OPENAI_API_KEY", "").strip()
-
-    if not groq_api_key and not openai_api_key:
+    resp = _post_cloud_llm_with_fallback(messages, stream=False, timeout=timeout)
+    if resp is None:
         return None
-
-    api_url = (
-        "https://api.groq.com/openai/v1/chat/completions"
-        if groq_api_key
-        else "https://api.openai.com/v1/chat/completions"
-    )
-    auth_key = groq_api_key or openai_api_key
-    cloud_model = _resolve_cloud_model(auth_key, bool(groq_api_key))
-
-    headers = {
-        "Authorization": f"Bearer {auth_key}",
-        "Content-Type": "application/json",
-    }
-    payload = {
-        "model": cloud_model,
-        "messages": messages,
-        "temperature": 0.2,
-        "stream": False,
-    }
-
-    models_to_try = [cloud_model]
-    if groq_api_key:
-        for alt in [
-            "openai/gpt-oss-20b",
-            "llama-3.3-70b-versatile",
-            "qwen/qwen3.8-27b",
-            "openai/gpt-oss-120b",
-        ]:
-            if alt not in models_to_try:
-                models_to_try.append(alt)
-
-    resp = None
-    last_error = ""
-    for candidate in models_to_try:
-        payload["model"] = candidate
-        try:
-            resp = requests.post(
-                api_url,
-                headers=headers,
-                json=payload,
-                timeout=timeout,
-            )
-            if resp.status_code == 200:
-                logger.info("Successfully received answer with model: %s", candidate)
-                break
-            last_error = f"HTTP {resp.status_code}: {resp.text[:250]}"
-            logger.warning(
-                "Model %s failed on cloud provider (%s). Trying next candidate...",
-                candidate,
-                last_error,
-            )
-        except Exception as exc:
-            last_error = str(exc)
-            logger.warning(
-                "Request with model %s encountered exception (%s). Trying next candidate...",
-                candidate,
-                last_error,
-            )
-
-    if resp is None or resp.status_code != 200:
-        logger.error("All cloud LLM candidates failed. Last error: %s", last_error)
-        raise RuntimeError(f"Cloud LLM error: {last_error}")
-
-    resp.raise_for_status()
     data = resp.json()
     return data.get("choices", [{}])[0].get("message", {}).get("content", "")
 

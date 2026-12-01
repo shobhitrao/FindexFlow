@@ -238,10 +238,14 @@ function renderInlineFormatting(text: string, sources?: Source[]) {
 function CodeBlock({ code, language }: { code: string; language: string }) {
   const [copied, setCopied] = useState(false);
 
-  const handleCopy = () => {
-    navigator.clipboard.writeText(code);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 2000);
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(code);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      // Clipboard write may fail without HTTPS or permission
+    }
   };
 
   return (
@@ -1363,6 +1367,9 @@ export default function HomePage() {
   // RAG knobs state
   const [topK, setTopK] = useState(3);
   const [minScore, setMinScore] = useState(0.15);
+  const [activeModel, setActiveModel] = useState("qwen2.5:3b");
+  const [embeddingModel, setEmbeddingModel] = useState("intfloat/multilingual-e5-small");
+  const [cloudProvider, setCloudProvider] = useState<string | null>(null);
 
   // All Documents Modal state
   const [allDocsOpen, setAllDocsOpen] = useState(false);
@@ -1474,11 +1481,18 @@ export default function HomePage() {
   useEffect(() => {
     if (typeof window !== "undefined") {
       const savedTopK = localStorage.getItem("findexflow_top_k");
-      if (savedTopK) setTopK(parseInt(savedTopK, 10) || 3);
+      if (savedTopK) {
+        const parsedTopK = parseInt(savedTopK, 10);
+        if (Number.isFinite(parsedTopK) && parsedTopK >= 1 && parsedTopK <= 8) {
+          setTopK(parsedTopK);
+        }
+      }
       const savedMinScore = localStorage.getItem("findexflow_min_score");
-      if (savedMinScore) {
+      if (savedMinScore !== null) {
         const parsed = parseFloat(savedMinScore);
-        setMinScore(parsed > 0.25 ? 0.15 : parsed || 0.15);
+        if (Number.isFinite(parsed) && parsed >= 0 && parsed <= 0.9) {
+          setMinScore(parsed);
+        }
       }
     }
   }, []);
@@ -1605,11 +1619,20 @@ export default function HomePage() {
     }
   }
 
+  function resetChatUiState() {
+    setExpandedSources({});
+    setSelectedSourceCard({});
+    setMessageReactions({});
+    setCopiedIndex(null);
+    setCopiedPassageId(null);
+  }
+
   async function startNewChat() {
     setError("");
     setNotice("");
     setQuestion("");
     setMessages([]);
+    resetChatUiState();
     setActiveConversationId(null);
     setViewMode("chat");
     setActiveTab("conversations");
@@ -1618,6 +1641,7 @@ export default function HomePage() {
 
   async function openConversation(id: string) {
     setError("");
+    resetChatUiState();
     setViewMode("chat");
     setActiveTab("conversations");
 
@@ -1663,9 +1687,15 @@ export default function HomePage() {
         return;
       }
 
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to delete conversation.");
+      }
+
       if (activeConversationId === id) {
         setActiveConversationId(null);
         setMessages([]);
+        resetChatUiState();
       }
 
       await loadConversations();
@@ -1858,14 +1888,19 @@ export default function HomePage() {
         return;
       }
 
-      if (docRes.ok) {
-        const documents = (await docRes.json()) as Doc[];
-        setDocs(documents);
+      if (!docRes.ok) {
+        throw new Error("Failed to load documents.");
       }
+
+      const documents = (await docRes.json()) as Doc[];
+      setDocs(documents);
 
       const health = healthRes.ok ? await healthRes.json() : null;
       setOnline(true);
       setOllama(Boolean(health?.ollama_available && health?.configured_model_available));
+      if (health?.active_model) setActiveModel(health.active_model);
+      if (health?.embedding_model) setEmbeddingModel(health.embedding_model);
+      setCloudProvider(health?.cloud_provider || null);
       setError("");
     } catch {
       setOnline(false);
@@ -2025,6 +2060,11 @@ export default function HomePage() {
         return;
       }
 
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to delete document.");
+      }
+
       setDocs((current) => current.filter((item) => item.id !== doc.id));
       setSelectedDocIds((current) => current.filter((id) => id !== doc.id));
       setNotice(`"${doc.filename}" removed from library.`);
@@ -2090,17 +2130,19 @@ export default function HomePage() {
 
   async function regenerateLastResponse() {
     if (loading || !messages.length) return;
-    const lastUserMsg = [...messages].reverse().find((m) => m.role === "user");
-    if (!lastUserMsg) return;
-
-    setMessages((prev) => {
-      if (prev.length > 0 && prev[prev.length - 1].role === "assistant") {
-        return prev.slice(0, prev.length - 1);
+    let lastUserIdx = -1;
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") {
+        lastUserIdx = i;
+        break;
       }
-      return prev;
-    });
+    }
+    if (lastUserIdx === -1) return;
 
-    await sendQuestion(lastUserMsg.content);
+    const lastUserContent = messages[lastUserIdx].content;
+    setMessages((prev) => prev.slice(0, lastUserIdx));
+
+    await sendQuestion(lastUserContent);
   }
 
   // PASSWORD CHANGE HANDLER
@@ -2211,16 +2253,19 @@ export default function HomePage() {
       const response = await authFetch(API + "/api/conversations/clear", {
         method: "DELETE",
       });
-      if (response.ok) {
-        setConversations([]);
-        setActiveConversationId(null);
-        setMessages([]);
-        setViewMode("dashboard");
-        setNotice("All conversations have been deleted.");
-        setSettingsOpen(false);
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to clear conversations.");
       }
-    } catch {
-      setError("An error occurred while deleting conversations.");
+      setConversations([]);
+      setActiveConversationId(null);
+      setMessages([]);
+      resetChatUiState();
+      setViewMode("dashboard");
+      setNotice("All conversations have been deleted.");
+      setSettingsOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "An error occurred while deleting conversations.");
     }
   }
 
@@ -2233,14 +2278,16 @@ export default function HomePage() {
       const response = await authFetch(API + "/api/documents/clear", {
         method: "DELETE",
       });
-      if (response.ok) {
-        setDocs([]);
-        setSelectedDocIds([]);
-        setNotice("All documents have been removed from your library.");
-        setSettingsOpen(false);
+      if (!response.ok) {
+        const errData = await response.json().catch(() => ({}));
+        throw new Error(errData.detail || "Failed to clear document library.");
       }
-    } catch {
-      setError("An error occurred while clearing document library.");
+      setDocs([]);
+      setSelectedDocIds([]);
+      setNotice("All documents have been removed from your library.");
+      setSettingsOpen(false);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "An error occurred while clearing document library.");
     }
   }
 
@@ -2305,19 +2352,12 @@ export default function HomePage() {
       const decoder = new TextDecoder("utf-8");
       let buffer = "";
 
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() || "";
-
+      const applySseLines = (linesToProcess: string[]) => {
         let accumulatedTokens = "";
         let newSources: Source[] | null = null;
         let doneText: string | null = null;
 
-        for (const line of lines) {
+        for (const line of linesToProcess) {
           const trimmed = line.trim();
           if (!trimmed || !trimmed.startsWith("data: ")) continue;
           const payloadStr = trimmed.slice(6);
@@ -2329,14 +2369,17 @@ export default function HomePage() {
             } else if (data.type === "token") {
               accumulatedTokens += data.token;
             } else if (data.type === "done") {
-              if (data.full_text) {
+              if (typeof data.full_text === "string") {
                 doneText = data.full_text;
+              }
+              if (Array.isArray(data.sources)) {
+                newSources = data.sources;
               }
             } else if (data.type === "error") {
               setError(data.error || "Generation error.");
             }
           } catch {
-            // ignore
+            // ignore malformed JSON lines
           }
         }
 
@@ -2359,6 +2402,22 @@ export default function HomePage() {
             return updated;
           });
         }
+      };
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          buffer += decoder.decode();
+          if (buffer.trim()) {
+            applySseLines(buffer.split("\n"));
+          }
+          break;
+        }
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+        applySseLines(lines);
       }
 
       await loadConversations();
@@ -4278,8 +4337,9 @@ export default function HomePage() {
                         onChange={(e) => handleTopKChange(parseInt(e.target.value, 10))}
                       >
                         <option value={2}>2 passages (Fastest, concise answers)</option>
-                        <option value={4}>4 passages (Balanced - Recommended)</option>
-                        <option value={6}>6 passages (Comprehensive deep search)</option>
+                        <option value={3}>3 passages (Default - Fast & focused)</option>
+                        <option value={4}>4 passages (Balanced - Comprehensive)</option>
+                        <option value={6}>6 passages (Deep multi-page search)</option>
                         <option value={8}>8 passages (Maximum context window)</option>
                       </select>
                       <small style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 4 }}>
@@ -4296,31 +4356,36 @@ export default function HomePage() {
                         value={minScore}
                         onChange={(e) => handleMinScoreChange(parseFloat(e.target.value))}
                       >
+                        <option value={0.15}>0.15 (Default - Broad semantic + keyword match)</option>
                         <option value={0.25}>0.25 (Lenient - retrieves broader context)</option>
-                        <option value={0.35}>0.35 (Balanced - Recommended threshold)</option>
+                        <option value={0.35}>0.35 (Balanced - Recommended strictness)</option>
                         <option value={0.50}>0.50 (Strict - only high similarity matches)</option>
                       </select>
                     </div>
                   </div>
 
                   <div className="settings-card">
-                    <div className="settings-card-title">Local AI Infrastructure</div>
+                    <div className="settings-card-title">AI Infrastructure</div>
                     <div style={{ display: "flex", flexDirection: "column", gap: 8, fontSize: 12.5, color: "var(--text-secondary)" }}>
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span>LLM Inference:</span>
-                        <b style={{ color: "var(--navy-dark)" }}>Ollama ({ollama ? "Online" : "Checking..."})</b>
+                        <b style={{ color: "var(--navy-dark)" }}>
+                          {cloudProvider ? `${cloudProvider.toUpperCase()} Cloud` : "Ollama"} ({ollama ? "Online" : "Checking..."})
+                        </b>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span>LLM Model:</span>
-                        <b>llama3:latest</b>
+                        <b>{activeModel}</b>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span>Embedding Model:</span>
-                        <b>BAAI/bge-small-en-v1.5 (Local HuggingFace)</b>
+                        <b>{embeddingModel}</b>
                       </div>
                       <div style={{ display: "flex", justifyContent: "space-between" }}>
                         <span>Data Transit:</span>
-                        <span style={{ color: "#059669", fontWeight: 700 }}>● 100% Localhost Only</span>
+                        <span style={{ color: "#059669", fontWeight: 700 }}>
+                          {cloudProvider ? "● Encrypted HTTPS + Private Workspace" : "● 100% Localhost Only"}
+                        </span>
                       </div>
                     </div>
                   </div>
