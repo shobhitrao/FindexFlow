@@ -74,11 +74,19 @@ button, input, textarea, select {
 button:focus-visible,
 a:focus-visible,
 [role="button"]:focus-visible,
-input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
+input:not(.search-input):not(.settings-input):not(.conv-rename-input):focus-visible,
+textarea:not(.composer-textarea):focus-visible {
   outline: 2px solid #3b82f6;
   outline-offset: 2px;
+}
+
+.composer-textarea:focus,
+.composer-textarea:focus-visible,
+.search-input:focus-visible,
+.settings-input:focus-visible,
+.conv-rename-input:focus-visible {
+  outline: none;
 }
 
 .mobile-menu-btn,
