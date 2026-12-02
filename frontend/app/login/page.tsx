@@ -26,6 +26,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [storageWarning, setStorageWarning] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [rememberMe, setRememberMe] = useState(true);
 
@@ -45,6 +46,24 @@ export default function LoginPage() {
         document.documentElement.setAttribute("data-theme", "dark");
       }
     }
+
+    const controller = new AbortController();
+    fetch(API + "/api/health", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data && data.persistent_database === false) {
+          setStorageWarning(
+            typeof data.database_warning === "string" && data.database_warning.trim()
+              ? data.database_warning
+              : "Backend DATABASE_URL is not configured. Accounts and documents may reset when the server restarts."
+          );
+        }
+      })
+      .catch(() => {
+        // Ignore network warmup failures on initial mount.
+      });
+
+    return () => controller.abort();
   }, []);
 
   function toggleTheme() {
@@ -320,6 +339,22 @@ export default function LoginPage() {
         </p>
 
         <form onSubmit={handleSubmit} method="POST" style={styles.form}>
+          {storageWarning && (
+            <div
+              role="status"
+              style={{
+                ...styles.error,
+                background: isDark ? "#3b2a09" : "#fffbeb",
+                borderColor: isDark ? "#92400e" : "#fcd34d",
+                color: isDark ? "#fde68a" : "#92400e",
+                fontWeight: 500,
+                lineHeight: 1.5,
+              }}
+            >
+              {storageWarning}
+            </div>
+          )}
+
           {notice && (
             <div
               role="status"

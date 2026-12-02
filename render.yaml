@@ -25,6 +25,7 @@ services:
         value: "openai/gpt-oss-20b"
       - key: GROQ_API_KEY
         sync: false
+      # REQUIRED in Render Dashboard -> Environment for persistent accounts, passwords & documents (Neon Postgres URL):
       - key: DATABASE_URL
         sync: false
       - key: AWS_ACCESS_KEY_ID

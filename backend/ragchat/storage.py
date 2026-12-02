@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import os
 import re
 import secrets
 import sqlite3
@@ -32,6 +33,31 @@ import time
 _DOCS_CACHE: dict[str, tuple[float, list[dict]]] = {}
 _CHUNKS_CACHE: dict[tuple[str, str | None], tuple[float, list[dict]]] = {}
 CACHE_TTL_SECONDS = 300.0
+
+
+def is_ephemeral_cloud_runtime() -> bool:
+    """Return True when running in a hosted ephemeral container without Postgres."""
+    is_hosted_container = any(
+        bool(os.getenv(var, "").strip())
+        for var in ("RENDER", "RENDER_SERVICE_ID", "RENDER_INSTANCE_ID", "DYNO")
+    )
+    return is_hosted_container and not bool(DATABASE_URL)
+
+
+def get_storage_status() -> dict[str, object]:
+    """Return non-sensitive database backend and persistence status."""
+    backend = "postgresql" if DATABASE_URL else "sqlite"
+    ephemeral = is_ephemeral_cloud_runtime()
+    status: dict[str, object] = {
+        "database_backend": backend,
+        "persistent_database": not ephemeral,
+    }
+    if ephemeral:
+        status["database_warning"] = (
+            "DATABASE_URL is not configured in this hosted runtime; "
+            "accounts and documents use ephemeral SQLite and reset on redeploy or restart."
+        )
+    return status
 
 
 def invalidate_user_cache(user_id: str | None = None) -> None:
@@ -424,6 +450,13 @@ def initialize_database() -> None:
         finally:
             raw_conn.close()
         return
+
+    if is_ephemeral_cloud_runtime():
+        logger.critical(
+            "DATABASE_URL is NOT configured in hosted runtime! "
+            "Falling back to ephemeral local SQLite at %s; users, passwords, sessions, and documents will reset on redeploy or restart.",
+            DATABASE_PATH,
+        )
 
     with connection() as conn:
         conn.executescript(

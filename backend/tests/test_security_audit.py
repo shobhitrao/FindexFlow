@@ -207,7 +207,51 @@ def run_audit():
             assert _VERCEL_PREVIEW_ORIGIN_PATTERN.match("https://findex-flow-git-main.vercel.app")
             print("8. API auth reset gate & CSRF origin allowlist: PASS")
 
-            print("\nALL 8 SECURITY CHECKS PASSED SUCCESSFULLY!")
+            # 9. Storage persistence status detection (Render ephemeral SQLite vs Neon Postgres)
+            import main as backend_main
+            orig_render = os.environ.get("RENDER")
+            try:
+                os.environ.pop("RENDER", None)
+                storage.DATABASE_URL = ""
+                local_status = storage.get_storage_status()
+                assert local_status["database_backend"] == "sqlite"
+                assert local_status["persistent_database"] is True
+
+                os.environ["RENDER"] = "true"
+                ephemeral_status = storage.get_storage_status()
+                assert ephemeral_status["database_backend"] == "sqlite"
+                assert ephemeral_status["persistent_database"] is False
+                assert "DATABASE_URL" in str(ephemeral_status.get("database_warning", ""))
+
+                storage.DATABASE_URL = "postgresql://user:secret-pass@ep-example.neon.tech/neondb"
+                pg_status = storage.get_storage_status()
+                assert pg_status["database_backend"] == "postgresql"
+                assert pg_status["persistent_database"] is True
+                assert "database_warning" not in pg_status
+
+                import time as _time
+                backend_main._last_health_check_time = _time.time()
+                backend_main._last_health_check_result = {
+                    "status": "ok",
+                    "ollama_available": False,
+                    "configured_model_available": False,
+                }
+                health_payload = _run_coro(backend_main.health())
+                assert health_payload["status"] == "ok"
+                assert health_payload["database_backend"] == "postgresql"
+                assert health_payload["persistent_database"] is True
+                assert "database_warning" not in health_payload
+                assert "secret-pass" not in str(health_payload)
+            finally:
+                backend_main._last_health_check_result = None
+                backend_main._last_health_check_time = 0.0
+                if orig_render is None:
+                    os.environ.pop("RENDER", None)
+                else:
+                    os.environ["RENDER"] = orig_render
+            print("9. Storage backend & ephemeral cloud warning check: PASS")
+
+            print("\nALL 9 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
         finally:
             storage.invalidate_user_cache()
             storage.DATA_DIR = orig_data_dir

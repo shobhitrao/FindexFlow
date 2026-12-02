@@ -84,6 +84,7 @@ from ragchat.storage import (
     delete_user_sessions,
     get_conversation,
     get_document,
+    get_storage_status,
     get_user_by_session,
     initialize_database,
     list_conversations,
@@ -637,8 +638,14 @@ HEALTH_CHECK_TTL_SECONDS: float = 10.0
 async def health() -> dict[str, Any]:
     global _last_health_check_time, _last_health_check_result
     now = time.time()
+    storage_status = get_storage_status()
     if _last_health_check_result and (now - _last_health_check_time) < HEALTH_CHECK_TTL_SECONDS:
-        return _last_health_check_result
+        cached = {
+            k: v
+            for k, v in _last_health_check_result.items()
+            if k != "database_warning"
+        }
+        return {**cached, **storage_status}
 
     try:
         ollama_ready, models, _ = await run_in_threadpool(
@@ -660,6 +667,7 @@ async def health() -> dict[str, Any]:
             "cloud_provider": "groq" if has_groq else ("openai" if has_openai else None),
             "active_model": active_model,
             "embedding_model": EMBEDDING_MODEL_NAME,
+            **storage_status,
         }
         _last_health_check_time = now
         _last_health_check_result = result
@@ -672,6 +680,7 @@ async def health() -> dict[str, Any]:
             "status": "degraded",
             "ollama_available": False,
             "configured_model_available": False,
+            **storage_status,
         }
 
 
