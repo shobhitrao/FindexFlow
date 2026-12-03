@@ -117,14 +117,33 @@ except ValueError:
 SESSION_HOURS = max(1, min(_raw_session_hours, 720))  # Clamp between 1h and 30 days
 SESSION_MAX_AGE = SESSION_HOURS * 60 * 60
 
-COOKIE_SECURE = (
-    os.getenv("COOKIE_SECURE", "false").strip().lower()
-    in {"1", "true", "yes"}
-)
+def _clean_env(name: str, default: str = "") -> str:
+    """Read an environment variable and strip whitespace or accidental quotes."""
+    return os.getenv(name, default).strip().strip('"').strip("'")
 
-COOKIE_SAMESITE = os.getenv("COOKIE_SAMESITE", "lax").strip().lower()
-if COOKIE_SAMESITE not in {"lax", "strict", "none"}:
-    COOKIE_SAMESITE = "lax"
+
+def _resolve_cookie_settings() -> tuple[bool, str]:
+    """Determine cookie Secure and SameSite flags safely for local and hosted HTTPS."""
+    is_hosted = any(
+        bool(os.getenv(var, "").strip())
+        for var in ("RENDER", "RENDER_SERVICE_ID", "RENDER_INSTANCE_ID")
+    )
+    default_secure = "true" if is_hosted else "false"
+    default_samesite = "none" if is_hosted else "lax"
+
+    secure = _clean_env("COOKIE_SECURE", default_secure).lower() in {"1", "true", "yes"}
+    samesite = _clean_env("COOKIE_SAMESITE", default_samesite).lower()
+    if samesite not in {"lax", "strict", "none"}:
+        samesite = default_samesite
+
+    # Browsers reject SameSite=None cookies unless Secure is also true.
+    if samesite == "none":
+        secure = True
+
+    return secure, samesite
+
+
+COOKIE_SECURE, COOKIE_SAMESITE = _resolve_cookie_settings()
 
 frontend_origins_raw = os.getenv(
     "FRONTEND_ORIGIN",
@@ -275,33 +294,47 @@ async def protect_session_requests(request: Request, call_next):
 # AUTHENTICATION HELPERS
 # ============================================================
 
+def _extract_auth_tokens(request: Request) -> tuple[str | None, str | None]:
+    """Return (bearer_token, cookie_token) from the incoming request."""
+    bearer_token: str | None = None
+    auth_header = request.headers.get("authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        candidate = auth_header[7:].strip()
+        if candidate:
+            bearer_token = candidate
+
+    cookie_raw = request.cookies.get(SESSION_COOKIE_NAME)
+    cookie_token = cookie_raw.strip() if isinstance(cookie_raw, str) and cookie_raw.strip() else None
+    return bearer_token, cookie_token
+
+
 async def get_current_user(request: Request) -> dict[str, Any]:
-    """Resolve the authenticated user from the HTTP-only cookie or Authorization header."""
+    """Resolve the authenticated user from Bearer token or HTTP-only cookie."""
+    bearer_token, cookie_token = _extract_auth_tokens(request)
+    candidates: list[str] = []
+    if bearer_token:
+        candidates.append(bearer_token)
+    if cookie_token and cookie_token not in candidates:
+        candidates.append(cookie_token)
 
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
-        auth_header = request.headers.get("authorization", "")
-        if auth_header.lower().startswith("bearer "):
-            token = auth_header[7:].strip()
-
-    if not token:
+    if not candidates:
         raise HTTPException(
             status_code=401,
             detail="Login required.",
         )
 
-    user = await run_in_threadpool(
-        get_user_by_session,
-        token,
-    )
-
-    if not user:
-        raise HTTPException(
-            status_code=401,
-            detail="Session expired or invalid. Please login again.",
+    for token in candidates:
+        user = await run_in_threadpool(
+            get_user_by_session,
+            token,
         )
+        if user:
+            return user
 
-    return user
+    raise HTTPException(
+        status_code=401,
+        detail="Session expired or invalid. Please login again.",
+    )
 
 
 def set_session_cookie(
@@ -446,19 +479,16 @@ async def logout(
     request: Request,
     response: Response,
 ) -> dict[str, str]:
-    """Revoke the current session."""
-
-    token = request.cookies.get(SESSION_COOKIE_NAME)
-    if not token:
-        auth_header = request.headers.get("authorization", "")
-        if auth_header.lower().startswith("bearer "):
-            token = auth_header[7:].strip()
-
-    if token:
-        await run_in_threadpool(
-            delete_session,
-            token,
-        )
+    """Revoke the current session(s)."""
+    bearer_token, cookie_token = _extract_auth_tokens(request)
+    seen: set[str] = set()
+    for token in (bearer_token, cookie_token):
+        if token and token not in seen:
+            seen.add(token)
+            await run_in_threadpool(
+                delete_session,
+                token,
+            )
 
     clear_session_cookie(response)
 

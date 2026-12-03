@@ -245,13 +245,94 @@ def run_audit():
             finally:
                 backend_main._last_health_check_result = None
                 backend_main._last_health_check_time = 0.0
+                storage.DATABASE_URL = ""
                 if orig_render is None:
                     os.environ.pop("RENDER", None)
                 else:
                     os.environ["RENDER"] = orig_render
             print("9. Storage backend & ephemeral cloud warning check: PASS")
 
-            print("\nALL 9 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
+            # 10. Cookie env quote-stripping & Bearer-over-stale-cookie resolution
+            orig_cookie_secure = os.environ.get("COOKIE_SECURE")
+            orig_cookie_samesite = os.environ.get("COOKIE_SAMESITE")
+            orig_render_10 = os.environ.get("RENDER")
+            orig_threadpool = backend_main.run_in_threadpool
+            try:
+                os.environ["COOKIE_SECURE"] = '"true"'
+                os.environ["COOKIE_SAMESITE"] = '"none"'
+                sec, ss = backend_main._resolve_cookie_settings()
+                assert sec is True and ss == "none", f"Quoted cookie settings failed: {(sec, ss)}"
+
+                os.environ.pop("COOKIE_SECURE", None)
+                os.environ.pop("COOKIE_SAMESITE", None)
+                os.environ["RENDER"] = "true"
+                sec_r, ss_r = backend_main._resolve_cookie_settings()
+                assert sec_r is True and ss_r == "none", f"Render default cookie settings failed: {(sec_r, ss_r)}"
+
+                async def _inline_threadpool(fn, *args, **kwargs):
+                    return fn(*args, **kwargs)
+
+                backend_main.run_in_threadpool = _inline_threadpool
+                u2_token, _ = create_session(u2["id"])
+
+                # Valid Bearer + stale cookie must authenticate as u2 (Bearer owner), not 401
+                stale_cookie_req = Request({
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/auth/me",
+                    "headers": [
+                        (b"cookie", b"findexflow_session=stale_deleted_cookie_token"),
+                        (b"authorization", f"Bearer {u2_token}".encode("utf-8")),
+                    ],
+                })
+                resolved = _run_coro(backend_main.get_current_user(stale_cookie_req))
+                assert resolved["id"] == u2["id"], "Stale cookie shadowed valid Bearer token!"
+
+                # Stale Bearer + valid cookie must still recover valid cookie session
+                stale_bearer_req = Request({
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/auth/me",
+                    "headers": [
+                        (b"cookie", f"findexflow_session={u2_token}".encode("utf-8")),
+                        (b"authorization", b"Bearer invalid_old_token"),
+                    ],
+                })
+                resolved_cookie = _run_coro(backend_main.get_current_user(stale_bearer_req))
+                assert resolved_cookie["id"] == u2["id"]
+
+                # Both invalid -> 401
+                both_bad_req = Request({
+                    "type": "http",
+                    "method": "GET",
+                    "path": "/api/auth/me",
+                    "headers": [
+                        (b"cookie", b"findexflow_session=bad_cookie"),
+                        (b"authorization", b"Bearer bad_bearer"),
+                    ],
+                })
+                try:
+                    _run_coro(backend_main.get_current_user(both_bad_req))
+                    raise AssertionError("Expected 401 when both cookie and Bearer are invalid!")
+                except HTTPException as exc:
+                    assert exc.status_code == 401
+            finally:
+                backend_main.run_in_threadpool = orig_threadpool
+                if orig_cookie_secure is None:
+                    os.environ.pop("COOKIE_SECURE", None)
+                else:
+                    os.environ["COOKIE_SECURE"] = orig_cookie_secure
+                if orig_cookie_samesite is None:
+                    os.environ.pop("COOKIE_SAMESITE", None)
+                else:
+                    os.environ["COOKIE_SAMESITE"] = orig_cookie_samesite
+                if orig_render_10 is None:
+                    os.environ.pop("RENDER", None)
+                else:
+                    os.environ["RENDER"] = orig_render_10
+            print("10. Cookie quote-stripping & Bearer/stale-cookie fallback: PASS")
+
+            print("\nALL 10 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
         finally:
             storage.invalidate_user_cache()
             storage.DATA_DIR = orig_data_dir
