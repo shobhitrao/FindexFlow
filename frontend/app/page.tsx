@@ -4434,21 +4434,12 @@ export default function HomePage() {
                     </div>
 
                     <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 14 }}>
-                      <div
+                      <button
+                        type="button"
                         onClick={() => toggleTheme("light")}
-                        style={{
-                          padding: "18px 16px",
-                          borderRadius: "14px",
-                          border: theme === "light" ? "2px solid #0c2340" : "1px solid var(--border-subtle)",
-                          background: theme === "light" ? "rgba(12, 35, 64, 0.05)" : "transparent",
-                          cursor: "pointer",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 10,
-                          transition: "all 0.15s ease",
-                        }}
+                        className={"theme-option-card " + (theme === "light" ? "theme-option-card-active" : "")}
                       >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
                           <span style={{ fontSize: 26 }}>☀️</span>
                           {theme === "light" && (
                             <span style={{ fontSize: 11, fontWeight: 700, color: "#0c2340", background: "#e2e8f0", padding: "2px 8px", borderRadius: 9999 }}>Active</span>
@@ -4460,23 +4451,14 @@ export default function HomePage() {
                             Warm cream paper aesthetic with crisp navy typography and high legibility.
                           </p>
                         </div>
-                      </div>
+                      </button>
 
-                      <div
+                      <button
+                        type="button"
                         onClick={() => toggleTheme("dark")}
-                        style={{
-                          padding: "18px 16px",
-                          borderRadius: "14px",
-                          border: theme === "dark" ? "2px solid #3b82f6" : "1px solid var(--border-subtle)",
-                          background: theme === "dark" ? "rgba(59, 130, 246, 0.12)" : "transparent",
-                          cursor: "pointer",
-                          display: "flex",
-                          flexDirection: "column",
-                          gap: 10,
-                          transition: "all 0.15s ease",
-                        }}
+                        className={"theme-option-card " + (theme === "dark" ? "theme-option-card-active" : "")}
                       >
-                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
                           <span style={{ fontSize: 26 }}>🌙</span>
                           {theme === "dark" && (
                             <span style={{ fontSize: 11, fontWeight: 700, color: "#60a5fa", background: "#1e3a5f", padding: "2px 8px", borderRadius: 9999 }}>Active</span>
@@ -4488,7 +4470,7 @@ export default function HomePage() {
                             Deep obsidian slate palette designed for low-glare night sessions and focus.
                           </p>
                         </div>
-                      </div>
+                      </button>
                     </div>
                   </div>
 
