@@ -332,7 +332,75 @@ def run_audit():
                     os.environ["RENDER"] = orig_render_10
             print("10. Cookie quote-stripping & Bearer/stale-cookie fallback: PASS")
 
-            print("\nALL 10 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
+            # 11. Batch PG executemany rewrite, embedding determinism & async job IDOR isolation
+            import psycopg2.extras
+            captured_batch = {}
+
+            class _FakePgCursor:
+                rowcount = 2
+                def executemany(self, sql, params):
+                    raise AssertionError("Should have used execute_values for chunk INSERT!")
+                def close(self):
+                    pass
+
+            class _FakePgConn:
+                def cursor(self, cursor_factory=None):
+                    return _FakePgCursor()
+
+            orig_exec_values = psycopg2.extras.execute_values
+            try:
+                def _fake_exec_values(cur, sql, argslist, page_size=100):
+                    captured_batch["sql"] = sql
+                    captured_batch["rows"] = list(argslist)
+                    captured_batch["page_size"] = page_size
+
+                psycopg2.extras.execute_values = _fake_exec_values
+                pg_adapter = storage.PgConnectionAdapter(_FakePgConn())
+                pg_adapter.executemany(
+                    "INSERT INTO chunks (document_id, page_number, ordinal, text, embedding) VALUES (?, ?, ?, ?, ?)",
+                    [("doc-1", 1, 0, "hello", b"\x00\x01"), ("doc-1", 1, 1, "world", b"\x02\x03")],
+                )
+                assert captured_batch["sql"].strip().endswith("VALUES %s")
+                assert len(captured_batch["rows"]) == 2
+                assert captured_batch["page_size"] == 500
+            finally:
+                psycopg2.extras.execute_values = orig_exec_values
+
+            from ragchat.embeddings import LightweightEmbeddingModel
+            m = LightweightEmbeddingModel("all-MiniLM-L6-v2", dim=384)
+            v_a = m.encode(["linear equation matrix determinant"])
+            v_b = m.encode(["linear equation matrix determinant"])
+            assert np.allclose(v_a, v_b, atol=1e-6)
+
+            test_job_id = "job-sec-idor-test"
+            with backend_main._INDEX_JOBS_LOCK:
+                backend_main._INDEX_JOBS[test_job_id] = {
+                    "job_id": test_job_id,
+                    "user_id": u1["id"],
+                    "filename": "u1_secret.pdf",
+                    "status": "processing",
+                    "stage": "extracting",
+                    "current": 10,
+                    "total": 100,
+                    "message": "Extracting...",
+                    "document": None,
+                    "error": None,
+                    "updated_at": 1.0,
+                }
+            try:
+                try:
+                    _run_coro(backend_main.get_upload_job_status(test_job_id, user=u2))
+                    raise AssertionError("User 2 accessed User 1's upload job!")
+                except HTTPException as exc:
+                    assert exc.status_code == 404
+                u1_job = _run_coro(backend_main.get_upload_job_status(test_job_id, user=u1))
+                assert u1_job["job_id"] == test_job_id and u1_job["status"] == "processing"
+            finally:
+                with backend_main._INDEX_JOBS_LOCK:
+                    backend_main._INDEX_JOBS.pop(test_job_id, None)
+            print("11. Batch PG insert, cached embedder & upload job IDOR isolation: PASS")
+
+            print("\nALL 11 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
         finally:
             storage.invalidate_user_cache()
             storage.DATA_DIR = orig_data_dir

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import docx
 
@@ -108,16 +108,26 @@ def extract_text_pages(file_bytes: bytes) -> list[dict]:
     return _paginate_blocks(paragraphs)
 
 
-def extract_document_pages(filename: str, file_bytes: bytes) -> list[dict]:
+def extract_document_pages(
+    filename: str,
+    file_bytes: bytes,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> list[dict]:
     """Extract page-indexed text blocks from supported document formats."""
     ext = Path(filename).suffix.lower()
 
     if ext == ".pdf":
-        return extract_pdf_pages(file_bytes)
+        return extract_pdf_pages(file_bytes, progress_callback=progress_callback)
     elif ext == ".docx":
-        return extract_docx_pages(file_bytes)
+        pages = extract_docx_pages(file_bytes)
+        if progress_callback:
+            progress_callback(len(pages), len(pages))
+        return pages
     elif ext in {".txt", ".md", ".markdown"}:
-        return extract_text_pages(file_bytes)
+        pages = extract_text_pages(file_bytes)
+        if progress_callback:
+            progress_callback(len(pages), len(pages))
+        return pages
     else:
         raise ValueError(
             f"Unsupported file format '{ext}'. Only PDF (.pdf), Word (.docx), "

@@ -1334,6 +1334,7 @@ export default function HomePage() {
   const [ollama, setOllama] = useState(false);
   const [loading, setLoading] = useState(false);
   const [uploading, setUploading] = useState(false);
+  const [uploadStatusText, setUploadStatusText] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
@@ -2005,6 +2006,7 @@ export default function HomePage() {
     }
 
     setUploading(true);
+    setUploadStatusText("Uploading...");
     setError("");
     setNotice("");
 
@@ -2015,9 +2017,10 @@ export default function HomePage() {
     for (const file of files) {
       const form = new FormData();
       form.append("file", file);
+      setUploadStatusText(`Uploading ${file.name}...`);
 
       try {
-        const response = await authFetch(API + "/api/documents/upload", {
+        const response = await authFetch(API + "/api/documents/upload?async=true", {
           method: "POST",
           body: form,
         });
@@ -2030,17 +2033,60 @@ export default function HomePage() {
         const data = await response.json();
         if (!response.ok) throw new Error(data.detail || "Upload failed.");
 
-        if (data.status === "duplicate") {
+        let finalResult = data;
+
+        if (data.status === "processing" && data.job_id) {
+          const startedAt = Date.now();
+          const maxWaitMs = 10 * 60 * 1000;
+          setUploadStatusText(data.message || "Indexing document...");
+
+          while (Date.now() - startedAt < maxWaitMs) {
+            await new Promise((resolve) => setTimeout(resolve, 900));
+            const jobRes = await authFetch(
+              API + `/api/documents/jobs/${encodeURIComponent(data.job_id)}`,
+              { cache: "no-store" }
+            );
+            if (jobRes.status === 401) {
+              redirectToLogin();
+              return;
+            }
+            const jobData = await jobRes.json().catch(() => ({}));
+            if (!jobRes.ok) {
+              throw new Error(jobData.detail || "Unable to read indexing status.");
+            }
+            if (jobData.message) {
+              setUploadStatusText(jobData.message);
+            }
+            if (jobData.status === "failed") {
+              throw new Error(jobData.error || jobData.message || "Document indexing failed.");
+            }
+            if (jobData.status === "indexed" || jobData.status === "duplicate") {
+              finalResult = jobData;
+              break;
+            }
+          }
+
+          if (finalResult.status === "processing") {
+            throw new Error("Document indexing timed out. Please try again.");
+          }
+        }
+
+        if (finalResult.status === "duplicate") {
           skipped += 1;
         } else {
           added += 1;
         }
 
-        if (data.document?.id) {
-          lastUploadedDocId = data.document.id;
+        if (finalResult.document?.id) {
+          lastUploadedDocId = finalResult.document.id;
         }
       } catch (e) {
-        setError(file.name + ": " + (e instanceof Error ? e.message : "Upload failed."));
+        const msg = e instanceof Error ? e.message : "Upload failed.";
+        const friendlyMsg =
+          msg === "Failed to fetch"
+            ? "Connection lost or file exceeds server limit (max 25 MB). Please check file size and try again."
+            : msg;
+        setError(file.name + ": " + friendlyMsg);
       }
     }
 
@@ -2057,6 +2103,7 @@ export default function HomePage() {
         (skipped ? " · " + skipped + " already indexed" : "")
       );
     }
+    setUploadStatusText("");
     setUploading(false);
   }
 
@@ -2989,7 +3036,7 @@ export default function HomePage() {
                         <polyline points="17 8 12 3 7 8" />
                         <line x1="12" y1="3" x2="12" y2="15" />
                       </svg>
-                      <span>{uploading ? "Uploading..." : "Upload PDF →"}</span>
+                      <span>{uploading ? (uploadStatusText || "Uploading...") : "Upload PDF →"}</span>
                     </button>
 
                     <button
@@ -3644,7 +3691,7 @@ export default function HomePage() {
                 {uploading && (
                   <span className="uploading-status-pill" aria-live="polite">
                     <span className="uploading-spinner" />
-                    Indexing document...
+                    {uploadStatusText || "Indexing document..."}
                   </span>
                 )}
 

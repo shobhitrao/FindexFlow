@@ -14,6 +14,7 @@ import os
 import re
 import secrets
 import sqlite3
+import threading
 import uuid
 
 from contextlib import contextmanager
@@ -136,8 +137,12 @@ class PgConnectionAdapter:
         return PgCursorAdapter(self._cursor)
 
     def executemany(self, sql: str, params_list: Sequence[tuple | list]):
+        if not params_list:
+            return PgCursorAdapter(self._cursor)
+
         import psycopg2
-        pg_sql = _convert_sql_for_pg(sql)
+        import psycopg2.extras
+
         formatted_list = []
         for params in params_list:
             row_params = []
@@ -146,7 +151,30 @@ class PgConnectionAdapter:
                     row_params.append(psycopg2.Binary(bytes(p)))
                 else:
                     row_params.append(p)
-            formatted_list.append(row_params)
+            formatted_list.append(tuple(row_params))
+
+        batch_match = re.match(
+            r"^(\s*INSERT\s+INTO\s+.+?\bVALUES)\s*\(([^()]+)\)\s*;?\s*$",
+            sql,
+            flags=re.IGNORECASE | re.DOTALL,
+        )
+        if batch_match:
+            placeholders = [p.strip() for p in batch_match.group(2).split(",")]
+            if (
+                placeholders
+                and all(p == "?" for p in placeholders)
+                and len(formatted_list[0]) == len(placeholders)
+            ):
+                batch_sql = _convert_sql_for_pg(f"{batch_match.group(1)} %s")
+                psycopg2.extras.execute_values(
+                    self._cursor,
+                    batch_sql,
+                    formatted_list,
+                    page_size=500,
+                )
+                return PgCursorAdapter(self._cursor)
+
+        pg_sql = _convert_sql_for_pg(sql)
         self._cursor.executemany(pg_sql, formatted_list)
         return PgCursorAdapter(self._cursor)
 
@@ -156,12 +184,13 @@ class PgConnectionAdapter:
     def rollback(self):
         self._conn.rollback()
 
-    def close(self):
+    def close(self, close_conn: bool = True):
         try:
             self._cursor.close()
         except Exception:
             pass
-        self._conn.close()
+        if close_conn:
+            self._conn.close()
 
     def __enter__(self):
         return self
@@ -173,22 +202,105 @@ class PgConnectionAdapter:
             self.commit()
 
 
+_PG_POOL_LOCK = threading.Lock()
+_PG_POOL = None
+_PG_POOL_DSN = ""
+
+
+def _get_pg_pool():
+    """Return a thread-safe psycopg2 connection pool for the active DATABASE_URL."""
+    global _PG_POOL, _PG_POOL_DSN
+    import psycopg2.pool
+
+    with _PG_POOL_LOCK:
+        if _PG_POOL is not None and _PG_POOL_DSN == DATABASE_URL:
+            return _PG_POOL
+
+        if _PG_POOL is not None:
+            try:
+                _PG_POOL.closeall()
+            except Exception:
+                pass
+            _PG_POOL = None
+
+        _PG_POOL = psycopg2.pool.ThreadedConnectionPool(
+            minconn=1,
+            maxconn=10,
+            dsn=DATABASE_URL,
+            keepalives=1,
+            keepalives_idle=30,
+            keepalives_interval=10,
+            keepalives_count=5,
+        )
+        _PG_POOL_DSN = DATABASE_URL
+        return _PG_POOL
+
+
+def _reset_pg_pool() -> None:
+    """Close and discard the PostgreSQL connection pool (used on fatal pool errors)."""
+    global _PG_POOL, _PG_POOL_DSN
+    with _PG_POOL_LOCK:
+        if _PG_POOL is not None:
+            try:
+                _PG_POOL.closeall()
+            except Exception:
+                pass
+            _PG_POOL = None
+            _PG_POOL_DSN = ""
+
+
 @contextmanager
 def connection():
     """Open a database connection (Neon Postgres if DATABASE_URL is set, else SQLite)."""
     if DATABASE_URL:
         import psycopg2
-        # Clean URL if necessary (handle query params)
-        raw_conn = psycopg2.connect(DATABASE_URL)
+        pool = _get_pg_pool()
+        raw_conn = pool.getconn()
+        # Verify pooled connection is alive (Neon idle suspend can close sockets).
+        if getattr(raw_conn, "closed", 0):
+            pool.putconn(raw_conn, close=True)
+            raw_conn = pool.getconn()
+        else:
+            try:
+                with raw_conn.cursor() as probe_cur:
+                    probe_cur.execute("SELECT 1")
+                raw_conn.rollback()
+            except (psycopg2.OperationalError, psycopg2.InterfaceError):
+                try:
+                    pool.putconn(raw_conn, close=True)
+                except Exception:
+                    pass
+                _reset_pg_pool()
+                pool = _get_pg_pool()
+                raw_conn = pool.getconn()
+
         adapter = PgConnectionAdapter(raw_conn)
+        broken = False
         try:
             yield adapter
             adapter.commit()
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            broken = True
+            try:
+                adapter.rollback()
+            except Exception:
+                pass
+            raise
         except Exception:
-            adapter.rollback()
+            try:
+                adapter.rollback()
+            except Exception:
+                broken = True
             raise
         finally:
-            adapter.close()
+            adapter.close(close_conn=False)
+            try:
+                pool.putconn(raw_conn, close=broken or bool(getattr(raw_conn, "closed", 0)))
+            except Exception:
+                try:
+                    raw_conn.close()
+                except Exception:
+                    pass
     else:
         DATA_DIR.mkdir(parents=True, exist_ok=True)
         conn = sqlite3.connect(str(DATABASE_PATH), timeout=30)
@@ -965,7 +1077,7 @@ def save_document(
     byte_size: int,
     user_id: str | None = None,
     storage_key: str | None = None,
-) -> None:
+) -> dict:
     if not user_id:
         raise ValueError("user_id is required to save a document.")
 
@@ -1102,6 +1214,47 @@ def save_document(
                 ],
             )
             invalidate_user_cache(user_id)
+
+    return {
+        "id": document_id,
+        "filename": filename,
+        "sha256": sha256,
+        "page_count": page_count,
+        "chunk_count": len(chunks),
+        "embedding_model": embedding_model,
+        "byte_size": byte_size,
+        "uploaded_at": uploaded_at,
+        "user_id": user_id,
+        "storage_key": storage_key,
+    }
+
+
+def update_document_storage_key(
+    document_id: str,
+    user_id: str,
+    storage_key: str,
+) -> bool:
+    """Attach an S3 object storage key to an already-saved document."""
+    if not document_id or not user_id or not storage_key:
+        return False
+
+    with connection() as conn:
+        doc_cols = _columns(conn, "documents") if not DATABASE_URL else {"storage_key"}
+        if "storage_key" not in doc_cols:
+            return False
+        cur = conn.execute(
+            """
+            UPDATE documents
+            SET storage_key = ?
+            WHERE id = ? AND user_id = ?
+            """,
+            (storage_key, document_id, user_id),
+        )
+        updated = cur.rowcount > 0
+
+    if updated:
+        invalidate_user_cache(user_id)
+    return updated
 
 
 def list_documents(user_id: str | None = None) -> list[dict]:

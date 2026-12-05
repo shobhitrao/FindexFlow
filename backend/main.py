@@ -14,7 +14,10 @@ import json
 import logging
 import os
 import re
+import threading
 import time
+import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 # Constrain threadpools only in resource-constrained cloud containers (e.g. Render 512MB free tier)
 if os.getenv("RENDER") or os.getenv("PORT"):
@@ -51,12 +54,13 @@ from fastapi import (
     FastAPI,
     File,
     HTTPException,
+    Query,
     Request,
     Response,
     UploadFile,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -740,11 +744,104 @@ async def get_documents(
     ]
 
 
+_INDEX_JOBS_LOCK = threading.Lock()
+_INDEX_JOBS: dict[str, dict[str, Any]] = {}
+_INDEX_JOB_TTL_SECONDS = 1800.0
+_INDEX_EXECUTOR = ThreadPoolExecutor(max_workers=2, thread_name_prefix="findexflow-index")
+
+
+def _prune_expired_jobs(now: float) -> None:
+    """Drop finished indexing jobs older than TTL to keep memory bounded."""
+    stale_ids = [
+        jid
+        for jid, job in _INDEX_JOBS.items()
+        if job.get("status") != "processing"
+        and (now - float(job.get("updated_at", 0.0))) > _INDEX_JOB_TTL_SECONDS
+    ]
+    for jid in stale_ids:
+        _INDEX_JOBS.pop(jid, None)
+
+
+def _format_public_document(document: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": document["id"],
+        "filename": document["filename"],
+        "page_count": document["page_count"],
+        "chunk_count": document["chunk_count"],
+        "uploaded_at": document["uploaded_at"],
+        "byte_size": document["byte_size"],
+    }
+
+
+def _run_index_job(
+    *,
+    job_id: str,
+    user_id: str,
+    filename: str,
+    file_bytes: bytes,
+) -> None:
+    """Execute document extraction, embedding, and DB persistence in a worker thread."""
+    def _update(stage: str, current: int, total: int, message: str) -> None:
+        with _INDEX_JOBS_LOCK:
+            job = _INDEX_JOBS.get(job_id)
+            if not job:
+                return
+            job["stage"] = stage
+            job["current"] = current
+            job["total"] = total
+            job["message"] = message
+            job["updated_at"] = time.time()
+
+    try:
+        embedding_model = load_embedding_model(EMBEDDING_MODEL_NAME)
+        result = index_document(
+            filename=filename,
+            file_bytes=file_bytes,
+            model=embedding_model,
+            user_id=user_id,
+            progress_callback=_update,
+        )
+        document = result["document"]
+        with _INDEX_JOBS_LOCK:
+            job = _INDEX_JOBS.get(job_id)
+            if job:
+                job["status"] = result["status"]
+                job["stage"] = "done"
+                job["document"] = _format_public_document(document)
+                job["message"] = "Document indexed." if result["status"] == "indexed" else "Document already indexed."
+                job["updated_at"] = time.time()
+    except ValueError as exc:
+        with _INDEX_JOBS_LOCK:
+            job = _INDEX_JOBS.get(job_id)
+            if job:
+                job["status"] = "failed"
+                job["stage"] = "failed"
+                job["error"] = str(exc)
+                job["message"] = str(exc)
+                job["updated_at"] = time.time()
+    except Exception:
+        logger.exception(
+            "Background document indexing failed for %s | user_id=%s | job_id=%s",
+            filename,
+            user_id,
+            job_id,
+        )
+        with _INDEX_JOBS_LOCK:
+            job = _INDEX_JOBS.get(job_id)
+            if job:
+                job["status"] = "failed"
+                job["stage"] = "failed"
+                job["error"] = "Failed to index document. Check server logs."
+                job["message"] = "Failed to index document. Check server logs."
+                job["updated_at"] = time.time()
+
+
 @app.post("/api/documents/upload")
 async def upload_document(
     file: UploadFile = File(...),
+    async_mode: bool = Query(False, alias="async"),
     user: dict[str, Any] = Depends(get_current_user),
-) -> dict[str, Any]:
+) -> Any:
 
     filename = Path(
         (file.filename or "upload.pdf").replace("\\", "/")
@@ -794,6 +891,41 @@ async def upload_document(
             detail="Binary content detected. Only valid plain text or markdown files are supported.",
         )
 
+    if async_mode:
+        job_id = str(uuid.uuid4())
+        now = time.time()
+        with _INDEX_JOBS_LOCK:
+            _prune_expired_jobs(now)
+            _INDEX_JOBS[job_id] = {
+                "job_id": job_id,
+                "user_id": user["id"],
+                "filename": filename,
+                "status": "processing",
+                "stage": "queued",
+                "current": 0,
+                "total": 0,
+                "message": "Queued for indexing...",
+                "document": None,
+                "error": None,
+                "updated_at": now,
+            }
+        _INDEX_EXECUTOR.submit(
+            _run_index_job,
+            job_id=job_id,
+            user_id=user["id"],
+            filename=filename,
+            file_bytes=file_bytes,
+        )
+        return JSONResponse(
+            status_code=202,
+            content={
+                "status": "processing",
+                "job_id": job_id,
+                "filename": filename,
+                "message": "Queued for indexing...",
+            },
+        )
+
     try:
         embedding_model = await run_in_threadpool(
             load_embedding_model,
@@ -830,15 +962,31 @@ async def upload_document(
 
     return {
         "status": result["status"],
-        "document": {
-            "id": document["id"],
-            "filename": document["filename"],
-            "page_count": document["page_count"],
-            "chunk_count": document["chunk_count"],
-            "uploaded_at": document["uploaded_at"],
-            "byte_size": document["byte_size"],
-        },
+        "document": _format_public_document(document),
     }
+
+
+@app.get("/api/documents/jobs/{job_id}")
+async def get_upload_job_status(
+    job_id: str,
+    user: dict[str, Any] = Depends(get_current_user),
+) -> dict[str, Any]:
+    """Return indexing job progress/result strictly for the owning user."""
+    with _INDEX_JOBS_LOCK:
+        job = _INDEX_JOBS.get(job_id)
+        if not job or job.get("user_id") != user["id"]:
+            raise HTTPException(status_code=404, detail="Upload job not found.")
+        return {
+            "job_id": job["job_id"],
+            "filename": job["filename"],
+            "status": job["status"],
+            "stage": job["stage"],
+            "current": job["current"],
+            "total": job["total"],
+            "message": job["message"],
+            "document": job["document"],
+            "error": job["error"],
+        }
 
 
 @app.delete("/api/documents/clear")

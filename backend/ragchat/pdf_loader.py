@@ -2,12 +2,16 @@
 from __future__ import annotations
 
 from io import BytesIO
+from typing import Callable
 
 from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 
-def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
+def extract_pdf_pages(
+    pdf_bytes: bytes,
+    progress_callback: Callable[[int, int], None] | None = None,
+) -> list[dict]:
     """
     Extract selectable text from a PDF while preserving original
     page numbers.
@@ -40,10 +44,13 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
                     "The PDF is password-protected. Please remove the password and try again."
                 )
 
-        if len(reader.pages) == 0:
+        total_pages = len(reader.pages)
+        if total_pages == 0:
             raise ValueError("The PDF file contains no pages.")
 
         pages: list[dict] = []
+        if progress_callback:
+            progress_callback(0, total_pages)
 
         for page_number, page in enumerate(reader.pages, start=1):
             try:
@@ -59,6 +66,10 @@ def extract_pdf_pages(pdf_bytes: bytes) -> list[dict]:
                     "text": text,
                 }
             )
+            if progress_callback and (page_number % 25 == 0 or page_number == total_pages):
+                progress_callback(page_number, total_pages)
+
+        del reader
 
     except ValueError:
         raise

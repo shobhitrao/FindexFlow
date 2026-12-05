@@ -74,6 +74,39 @@ class LightweightTokenizer:
         return "".join(result).strip()
 
 
+@lru_cache(maxsize=32768)
+def _word_hash_terms(word: str, dim: int) -> tuple[tuple[int, float], ...]:
+    """Compute and cache sparse hash-projection weights for one token and its 3/4-grams."""
+    is_stop = word in _STOP_WORDS
+    weight = 0.15 if is_stop else 2.5
+    acc: dict[int, float] = {}
+
+    h = hashlib.md5(word.encode("utf-8")).digest()
+    idx = int.from_bytes(h[:4], "little") % dim
+    sign = 1.0 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.0
+    acc[idx] = acc.get(idx, 0.0) + sign * weight
+
+    if not is_stop and len(word) >= 3:
+        for n in (3, 4):
+            for i in range(len(word) - n + 1):
+                sub = word[i : i + n]
+                hs = hashlib.md5(sub.encode("utf-8")).digest()
+                s_idx = int.from_bytes(hs[:4], "little") % dim
+                s_sign = 1.0 if (int.from_bytes(hs[4:8], "little") % 2 == 0) else -1.0
+                acc[s_idx] = acc.get(s_idx, 0.0) + s_sign * 0.4
+
+    return tuple(acc.items())
+
+
+@lru_cache(maxsize=32768)
+def _bigram_hash_term(bigram: str, dim: int) -> tuple[int, float]:
+    """Compute and cache hash-projection slot and signed weight for one bigram."""
+    h = hashlib.md5(bigram.encode("utf-8")).digest()
+    idx = int.from_bytes(h[:4], "little") % dim
+    sign = 1.8 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.8
+    return idx, sign
+
+
 class LightweightEmbeddingModel:
     """
     Zero-PyTorch, zero-OOM embedding model for memory-constrained cloud environments (e.g. Render 512MB).
@@ -103,36 +136,19 @@ class LightweightEmbeddingModel:
             vec[0] = 1.0
             return vec
 
-        # 1. Word unigrams with stop-word calibration
+        # 1. Word unigrams + subwords (3-4 char n-grams) via cached hash projection
+        dim = self.dim
         for w in words:
-            is_stop = w in _STOP_WORDS
-            weight = 0.15 if is_stop else 2.5
+            for idx, delta in _word_hash_terms(w, dim):
+                vec[idx] += delta
 
-            h = hashlib.md5(w.encode("utf-8")).digest()
-            idx = int.from_bytes(h[:4], "little") % self.dim
-            sign = 1.0 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.0
-            vec[idx] += sign * weight
-
-            # 2. Subwords / char n-grams (3 to 4) - only for content words
-            if not is_stop and len(w) >= 3:
-                for n in (3, 4):
-                    for i in range(len(w) - n + 1):
-                        sub = w[i : i + n]
-                        hs = hashlib.md5(sub.encode("utf-8")).digest()
-                        s_idx = int.from_bytes(hs[:4], "little") % self.dim
-                        s_sign = 1.0 if (int.from_bytes(hs[4:8], "little") % 2 == 0) else -1.0
-                        vec[s_idx] += s_sign * 0.4
-
-        # 3. Word bigrams (skip pure stop-word pairs)
+        # 2. Word bigrams (skip pure stop-word pairs)
         for i in range(len(words) - 1):
             w1, w2 = words[i], words[i + 1]
             if w1 in _STOP_WORDS and w2 in _STOP_WORDS:
                 continue
-            bg = f"{w1}_{w2}"
-            h = hashlib.md5(bg.encode("utf-8")).digest()
-            idx = int.from_bytes(h[:4], "little") % self.dim
-            sign = 1.0 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.0
-            vec[idx] += sign * 1.8
+            b_idx, b_delta = _bigram_hash_term(f"{w1}_{w2}", dim)
+            vec[b_idx] += b_delta
 
         # Sublinear scaling to prevent runaway frequent term saturation
         signs = np.sign(vec)
