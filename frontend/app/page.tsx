@@ -2943,7 +2943,7 @@ export default function HomePage() {
               ref={searchInputRef}
               type="text"
               className="search-input"
-              placeholder="Search documents, topics or ask anything..."
+              placeholder="Search docs or ask anything..."
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
@@ -2996,8 +2996,7 @@ export default function HomePage() {
             </button>
 
             <div
-              className="user-avatar"
-              style={{ width: 38, height: 38, fontSize: 14 }}
+              className="user-avatar top-navbar-avatar"
               title="Open Profile & Account"
               onClick={openUserProfile}
               role="button"
