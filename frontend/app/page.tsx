@@ -63,6 +63,7 @@ type Message = {
   role: "user" | "assistant";
   content: string;
   sources?: Source[];
+  created_at?: string;
 };
 
 type GroupedPage = {
@@ -129,6 +130,19 @@ function getRelativeTime(dateString: string): string {
   } catch {
     return "Recent";
   }
+}
+
+function formatMessageTimestamp(dateString?: string): string {
+  if (!dateString) return "Just now";
+  const date = new Date(dateString);
+  if (Number.isNaN(date.getTime())) return "Just now";
+  const now = new Date();
+  const timeStr = date.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  if (date.toDateString() === now.toDateString()) return `Today, ${timeStr}`;
+  const yesterday = new Date(now);
+  yesterday.setDate(now.getDate() - 1);
+  if (date.toDateString() === yesterday.toDateString()) return `Yesterday, ${timeStr}`;
+  return `${date.toLocaleDateString([], { month: "short", day: "numeric" })}, ${timeStr}`;
 }
 
 function getFileBadge(filename: string): { label: string; className: string } {
@@ -1417,8 +1431,10 @@ export default function HomePage() {
   const [conversations, setConversations] = useState<Conversation[]>([]);
   const [activeConversationId, setActiveConversationId] = useState<string | null>(null);
 
-  // Voice Dictation state (Speech-to-Text)
+  // Voice Dictation & Read Aloud state
   const [isListening, setIsListening] = useState(false);
+  const [speakingIndex, setSpeakingIndex] = useState<number | null>(null);
+  const [openMsgMenuIndex, setOpenMsgMenuIndex] = useState<number | null>(null);
   const recognitionRef = useRef<any>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -1565,6 +1581,7 @@ export default function HomePage() {
         setScopeMenuOpen(false);
         setExportMenuOpen(false);
         setUserMenuOpen(false);
+        setOpenMsgMenuIndex(null);
       }
     }
     window.addEventListener("keydown", handleKeyDown);
@@ -1584,12 +1601,21 @@ export default function HomePage() {
       setExportMenuOpen(false);
       setUserMenuOpen(false);
       setScopeMenuOpen(false);
+      setOpenMsgMenuIndex(null);
     }
-    if (exportMenuOpen || userMenuOpen || scopeMenuOpen) {
+    if (exportMenuOpen || userMenuOpen || scopeMenuOpen || openMsgMenuIndex !== null) {
       window.addEventListener("click", handleDocClick);
       return () => window.removeEventListener("click", handleDocClick);
     }
-  }, [exportMenuOpen, userMenuOpen, scopeMenuOpen]);
+  }, [exportMenuOpen, userMenuOpen, scopeMenuOpen, openMsgMenuIndex]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, []);
 
   const redirectToLogin = useCallback(() => {
     if (typeof window !== "undefined") {
@@ -1657,6 +1683,11 @@ export default function HomePage() {
     setMessageReactions({});
     setCopiedIndex(null);
     setCopiedPassageId(null);
+    setOpenMsgMenuIndex(null);
+    setSpeakingIndex(null);
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
   }
 
   async function startNewChat() {
@@ -1699,6 +1730,7 @@ export default function HomePage() {
           role: message.role,
           content: message.content,
           sources: isAnswerNotFound(message.content) ? [] : (message.sources || []),
+          created_at: message.created_at,
         }))
       );
     } catch (err) {
@@ -2225,6 +2257,78 @@ export default function HomePage() {
     await sendQuestion(lastUserContent);
   }
 
+  function toggleSpeakMessage(text: string, index: number) {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) {
+      setError("Read aloud is not supported in this browser.");
+      return;
+    }
+    window.speechSynthesis.cancel();
+    if (speakingIndex === index) {
+      setSpeakingIndex(null);
+      return;
+    }
+    const cleanText = text
+      .replace(/```[\s\S]*?```/g, " code block ")
+      .replace(/【[^】]+】|\[(?:Page\s*)?\d+\]/gi, "")
+      .replace(/[*_`>#-]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!cleanText) return;
+    const utterance = new SpeechSynthesisUtterance(cleanText);
+    utterance.onend = () => setSpeakingIndex((prev) => (prev === index ? null : prev));
+    utterance.onerror = () => setSpeakingIndex((prev) => (prev === index ? null : prev));
+    setSpeakingIndex(index);
+    window.speechSynthesis.speak(utterance);
+  }
+
+  async function shareMessage(message: Message) {
+    const pages = message.sources?.length && !isAnswerNotFound(message.content)
+      ? getGroupedSources(message.sources).map((g) => `Page ${g.page_number}`).join(", ")
+      : "";
+    const shareText = pages ? `${message.content}\n\nSources: ${pages}` : message.content;
+
+    if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+      try {
+        await navigator.share({
+          title: "FindexFlow Response",
+          text: shareText,
+        });
+        return;
+      } catch (err) {
+        if (err instanceof Error && err.name === "AbortError") return;
+      }
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareText);
+      setNotice("Response copied for sharing");
+    } catch {
+      setError("Failed to copy response for sharing.");
+    }
+  }
+
+  async function branchInNewChat(msgIdx: number) {
+    const targetMsg = messages[msgIdx];
+    const prevUserMsg = msgIdx > 0 && messages[msgIdx - 1]?.role === "user"
+      ? messages[msgIdx - 1].content
+      : "";
+    const seed = (prevUserMsg || targetMsg?.content || "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 90);
+    setOpenMsgMenuIndex(null);
+    resetChatUiState();
+    const newId = await createConversation(true);
+    if (!newId) return;
+    if (seed) {
+      setQuestion(`Follow up on "${seed}": `);
+    }
+    setNotice("Branched into a new chat");
+    setTimeout(() => {
+      textareaRef.current?.focus();
+    }, 60);
+  }
+
   // PASSWORD CHANGE HANDLER
   async function handlePasswordChange(e: FormEvent) {
     e.preventDefault();
@@ -2384,7 +2488,10 @@ export default function HomePage() {
     setLoading(true);
     setViewMode("chat");
 
-    setMessages((current) => [...current, { role: "user", content: text }]);
+    setMessages((current) => [
+      ...current,
+      { role: "user", content: text, created_at: new Date().toISOString() },
+    ]);
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
@@ -2426,7 +2533,10 @@ export default function HomePage() {
       if (!response.body) throw new Error("Stream not supported.");
 
       // Add assistant placeholder
-      setMessages((current) => [...current, { role: "assistant", content: "", sources: [] }]);
+      setMessages((current) => [
+        ...current,
+        { role: "assistant", content: "", sources: [], created_at: new Date().toISOString() },
+      ]);
 
       const reader = response.body.getReader();
       const decoder = new TextDecoder("utf-8");
@@ -2934,6 +3044,11 @@ export default function HomePage() {
             </svg>
           </button>
 
+          <div className="mobile-navbar-brand" aria-hidden="true">
+            <img src="/logo.png" alt="" width={20} height={20} className="mobile-navbar-logo" />
+            <span>FindexFlow</span>
+          </div>
+
           <div className="search-bar-wrap">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
               <circle cx="11" cy="11" r="8" />
@@ -3213,14 +3328,20 @@ export default function HomePage() {
 
                           <button
                             type="button"
-                            className="recent-doc-menu"
+                            className="recent-doc-delete-btn"
                             title="Delete file"
+                            aria-label={`Delete ${doc.filename}`}
                             onClick={(e) => {
                               e.stopPropagation();
                               void removeDoc(doc);
                             }}
                           >
-                            ⋮
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                              <polyline points="3 6 5 6 21 6" />
+                              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                              <line x1="10" y1="11" x2="10" y2="17" />
+                              <line x1="14" y1="11" x2="14" y2="17" />
+                            </svg>
                           </button>
                         </div>
                       );
@@ -3314,8 +3435,13 @@ export default function HomePage() {
                     className="thread-back-btn"
                     onClick={() => setViewMode("dashboard")}
                     title="Return to Dashboard"
+                    aria-label="Return to Dashboard"
                   >
-                    ← Dashboard
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M19 12H5" />
+                      <polyline points="12 19 5 12 12 5" />
+                    </svg>
+                    <span className="thread-back-label">Dashboard</span>
                   </button>
                   <div className="thread-title-wrap">
                     <h2>
@@ -3324,18 +3450,24 @@ export default function HomePage() {
                     <div className="thread-meta-row">
                       {selectedDocIds.length === 1 && selectedDoc ? (
                         <span className="thread-doc-badge" title={`Filtered to ${selectedDoc.filename}`}>
-                          📄 {selectedDoc.filename}
+                          <span className="thread-doc-dot" />
+                          <span className="thread-doc-name">{selectedDoc.filename}</span>
                         </span>
                       ) : selectedDocIds.length > 1 ? (
                         <span
                           className="thread-doc-badge"
                           title={`Filtered to: ${selectedDocs.map((d) => d.filename).join(", ")}`}
                         >
-                          📚 {selectedDocIds.length} Docs Selected
+                          <span className="thread-doc-dot" />
+                          <span className="thread-doc-name">{selectedDocIds.length} docs selected</span>
                         </span>
                       ) : (
-                        <span className="thread-doc-badge">📚 All Documents Library</span>
+                        <span className="thread-doc-badge" title="Searching across all uploaded documents">
+                          <span className="thread-doc-dot" />
+                          <span className="thread-doc-name">All Documents</span>
+                        </span>
                       )}
+                      <span className="thread-meta-sep" aria-hidden="true">·</span>
                       <span className="thread-count-badge">
                         {messages.length} message{messages.length !== 1 ? "s" : ""}
                       </span>
@@ -3347,25 +3479,25 @@ export default function HomePage() {
                   <div className="export-menu-container">
                     <button
                       type="button"
-                      className="thread-action-btn thread-export-main-btn"
-                      title="Export chat as PDF (.pdf)"
-                      onClick={exportChatAsPDF}
-                      disabled={!messages.length}
-                    >
-                      📄 Export PDF
-                    </button>
-                    <button
-                      type="button"
-                      className="thread-action-btn thread-export-arrow-btn"
-                      title="More export options"
+                      className="thread-action-btn thread-export-trigger"
+                      title="Export conversation (PDF / Markdown)"
                       onClick={(e) => {
                         e.stopPropagation();
                         setExportMenuOpen((prev) => !prev);
                       }}
                       disabled={!messages.length}
-                      aria-label="Export options"
+                      aria-label="Export conversation"
+                      aria-expanded={exportMenuOpen}
                     >
-                      ▾
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                        <polyline points="7 10 12 15 17 10" />
+                        <line x1="12" y1="15" x2="12" y2="3" />
+                      </svg>
+                      <span className="thread-export-label">Export</span>
+                      <svg className="thread-caret-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                        <polyline points="6 9 12 15 18 9" />
+                      </svg>
                     </button>
                     {exportMenuOpen && (
                       <div className="export-dropdown-menu" onClick={(e) => e.stopPropagation()}>
@@ -3406,8 +3538,14 @@ export default function HomePage() {
                     className="thread-action-btn thread-new-chat-btn"
                     onClick={() => void startNewChat()}
                     disabled={loading}
+                    title="Start a new chat"
                   >
-                    + New Chat
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="12" y1="5" x2="12" y2="19" />
+                      <line x1="5" y1="12" x2="19" y2="12" />
+                    </svg>
+                    <span className="thread-new-label-full">New Chat</span>
+                    <span className="thread-new-label-short">New</span>
                   </button>
                 </div>
               </div>
@@ -3449,47 +3587,6 @@ export default function HomePage() {
                             )
                           )}
                         </div>
-
-                        {message.content && (
-                          <div className="message-toolbar-actions">
-                            <button
-                              type="button"
-                              className="copy-btn"
-                              onClick={() => void copyToClipboard(message.content, index)}
-                              title="Copy full response"
-                            >
-                              {copiedIndex === index ? "✓ Copied" : "📋 Copy"}
-                            </button>
-
-                            <button
-                              type="button"
-                              className={`reaction-btn ${messageReactions[index] === "like" ? "active-like" : ""}`}
-                              onClick={() => handleReaction(index, "like")}
-                              title="Helpful response"
-                            >
-                              👍
-                            </button>
-                            <button
-                              type="button"
-                              className={`reaction-btn ${messageReactions[index] === "dislike" ? "active-dislike" : ""}`}
-                              onClick={() => handleReaction(index, "dislike")}
-                              title="Needs improvement"
-                            >
-                              👎
-                            </button>
-
-                            {index === messages.length - 1 && !loading && (
-                              <button
-                                type="button"
-                                className="regenerate-mini-btn"
-                                onClick={() => void regenerateLastResponse()}
-                                title="Regenerate this response"
-                              >
-                                🔄 Retry
-                              </button>
-                            )}
-                          </div>
-                        )}
                       </div>
                     )}
 
@@ -3514,52 +3611,193 @@ export default function HomePage() {
                       </p>
                     )}
 
-                    {!!message.sources?.length && !!message.content && !isAnswerNotFound(message.content) && (() => {
-                      const groupedPages = getGroupedSources(message.sources);
-                      const totalPassages = message.sources.length;
+                    {message.role === "assistant" && !!message.content && !(loading && index === messages.length - 1) && (() => {
+                      const hasValidSources = !!message.sources?.length && !isAnswerNotFound(message.content);
+                      const groupedPages = hasValidSources ? getGroupedSources(message.sources!) : [];
+                      const totalPassages = hasValidSources ? message.sources!.length : 0;
                       const isExpanded = !!expandedSources[index];
+                      const isMenuOpen = openMsgMenuIndex === index;
+                      const isSpeaking = speakingIndex === index;
 
                       return (
-                        <div className="message-sources">
-                          <div className="sources-pill-bar">
+                        <>
+                          <div className="msg-chatgpt-actions">
                             <button
                               type="button"
-                              className={`sources-toggle-btn ${isExpanded ? "active" : ""}`}
-                              onClick={() => toggleSources(index)}
-                              title={isExpanded ? "Collapse source citations" : "View source citations"}
+                              className={`msg-icon-btn ${copiedIndex === index ? "active" : ""}`}
+                              onClick={() => void copyToClipboard(message.content, index)}
+                              title={copiedIndex === index ? "Copied" : "Copy response"}
+                              aria-label="Copy response"
                             >
-                              <span className="sources-icon">📚</span>
-                              <span className="sources-toggle-label">Sources ({totalPassages})</span>
-                              <span className="sources-toggle-chevron">{isExpanded ? "▴" : "⌄"}</span>
+                              {copiedIndex === index ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="20 6 9 17 4 12" />
+                                </svg>
+                              ) : (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                                </svg>
+                              )}
                             </button>
 
-                            <div className="sources-chips-list">
-                              {groupedPages.map((grp) => {
-                                const isGroupSelected = isExpanded && grp.indices.includes(selectedSourceCard[index] ?? -1);
-                                const matchPercent = Math.round((grp.maxScore || 0) * 100);
-                                return (
+                            <button
+                              type="button"
+                              className={`msg-icon-btn ${messageReactions[index] === "like" ? "active-like" : ""}`}
+                              onClick={() => handleReaction(index, "like")}
+                              title="Good response"
+                              aria-label="Good response"
+                            >
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M7 10v12" />
+                                <path d="M15 5.88 14 10h5.83a2 2 0 0 1 1.92 2.56l-2.33 8A2 2 0 0 1 17.5 22H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2h2.76a2 2 0 0 0 1.79-1.11L12 2a3.13 3.13 0 0 1 3 3.88Z" />
+                              </svg>
+                            </button>
+
+                            <button
+                              type="button"
+                              className={`msg-icon-btn ${messageReactions[index] === "dislike" ? "active-dislike" : ""}`}
+                              onClick={() => handleReaction(index, "dislike")}
+                              title="Bad response"
+                              aria-label="Bad response"
+                            >
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M17 14V2" />
+                                <path d="M9 18.12 10 14H4.17a2 2 0 0 1-1.92-2.56l2.33-8A2 2 0 0 1 6.5 2H20a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-2.76a2 2 0 0 0-1.79 1.11L12 22a3.13 3.13 0 0 1-3-3.88Z" />
+                              </svg>
+                            </button>
+
+                            <button
+                              type="button"
+                              className={`msg-icon-btn ${isSpeaking ? "active" : ""}`}
+                              onClick={() => toggleSpeakMessage(message.content, index)}
+                              title={isSpeaking ? "Stop reading aloud" : "Read aloud"}
+                              aria-label={isSpeaking ? "Stop reading aloud" : "Read aloud"}
+                            >
+                              {isSpeaking ? (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                                  <line x1="22" y1="9" x2="16" y2="15" />
+                                  <line x1="16" y1="9" x2="22" y2="15" />
+                                </svg>
+                              ) : (
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                                </svg>
+                              )}
+                            </button>
+
+                            <button
+                              type="button"
+                              className="msg-icon-btn"
+                              onClick={() => void shareMessage(message)}
+                              title="Share response"
+                              aria-label="Share response"
+                            >
+                              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8" />
+                                <polyline points="16 6 12 2 8 6" />
+                                <line x1="12" y1="2" x2="12" y2="15" />
+                              </svg>
+                            </button>
+
+                            <div className="msg-more-wrap" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                className={`msg-icon-btn ${isMenuOpen ? "menu-open" : ""}`}
+                                onClick={() => setOpenMsgMenuIndex((prev) => (prev === index ? null : index))}
+                                title="More options"
+                                aria-label="More options"
+                                aria-expanded={isMenuOpen}
+                              >
+                                <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor">
+                                  <circle cx="5" cy="12" r="1.8" />
+                                  <circle cx="12" cy="12" r="1.8" />
+                                  <circle cx="19" cy="12" r="1.8" />
+                                </svg>
+                              </button>
+
+                              {isMenuOpen && (
+                                <div className="msg-more-popover" role="menu">
+                                  <div className="msg-more-timestamp">
+                                    {formatMessageTimestamp(message.created_at)}
+                                  </div>
+
+                                  {index === messages.length - 1 && !loading && (
+                                    <button
+                                      type="button"
+                                      className="msg-more-menu-item"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMsgMenuIndex(null);
+                                        void regenerateLastResponse();
+                                      }}
+                                    >
+                                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8" />
+                                        <path d="M3 3v5h5" />
+                                        <path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16" />
+                                        <path d="M16 16h5v5" />
+                                      </svg>
+                                      <span>Retry</span>
+                                    </button>
+                                  )}
+
                                   <button
-                                    key={grp.page_number}
                                     type="button"
-                                    className={`source-chip-pill ${isGroupSelected ? "selected" : ""}`}
-                                    onClick={() => handleSelectSource(index, grp.indices[0])}
-                                    title={`${grp.filename} • Page ${grp.page_number} (${grp.count} excerpt${grp.count > 1 ? "s" : ""}, ${matchPercent}% match) - Click to view`}
+                                    className="msg-more-menu-item"
+                                    role="menuitem"
+                                    onClick={() => void branchInNewChat(index)}
                                   >
-                                    <span className="chip-doc-icon">📄</span>
-                                    <span>Page {grp.page_number}</span>
-                                    {grp.count > 1 && (
-                                      <span className="chip-count-pill" title={`${grp.count} excerpts from this page`}>
-                                        {grp.count}
-                                      </span>
-                                    )}
-                                    {grp.maxScore > 0 && <span className="chip-score-dot" />}
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                      <line x1="6" y1="3" x2="6" y2="15" />
+                                      <circle cx="18" cy="6" r="3" />
+                                      <circle cx="6" cy="18" r="3" />
+                                      <path d="M18 9a9 9 0 0 1-9 9" />
+                                    </svg>
+                                    <span>Branch in new chat</span>
                                   </button>
-                                );
-                              })}
+
+                                  {hasValidSources && (
+                                    <button
+                                      type="button"
+                                      className="msg-more-menu-item"
+                                      role="menuitem"
+                                      onClick={() => {
+                                        setOpenMsgMenuIndex(null);
+                                        toggleSources(index);
+                                      }}
+                                    >
+                                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                        <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+                                        <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+                                      </svg>
+                                      <span>{isExpanded ? "Hide sources" : `View sources (${totalPassages})`}</span>
+                                    </button>
+                                  )}
+                                </div>
+                              )}
                             </div>
+
+                            {hasValidSources && (
+                              <button
+                                type="button"
+                                className={`msg-sources-trigger ${isExpanded ? "active" : ""}`}
+                                onClick={() => toggleSources(index)}
+                                title={isExpanded ? "Hide source citations" : "View source citations"}
+                              >
+                                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+                                  <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+                                </svg>
+                                <span>Sources · {groupedPages.length}</span>
+                              </button>
+                            )}
                           </div>
 
-                          {isExpanded && (
+                          {hasValidSources && isExpanded && (
                             <div className="sources-drawer">
                               <div className="sources-drawer-header">
                                 <div className="sources-drawer-title">
@@ -3579,7 +3817,7 @@ export default function HomePage() {
                               </div>
 
                               <div className="sources-drawer-grid">
-                                {message.sources.map((src, sIdx) => {
+                                {message.sources!.map((src, sIdx) => {
                                   const isSelected = selectedSourceCard[index] === sIdx;
                                   const passageKey = `${index}-${sIdx}`;
                                   const isPassageCopied = copiedPassageId === passageKey;
@@ -3624,7 +3862,7 @@ export default function HomePage() {
                               </div>
                             </div>
                           )}
-                        </div>
+                        </>
                       );
                     })()}
                   </div>
@@ -3873,187 +4111,238 @@ export default function HomePage() {
         {allDocsOpen && (
           <div className="modal-overlay" onClick={() => setAllDocsOpen(false)}>
             <div
-              className="modal-box modal-box-large"
+              className="modal-box modal-box-large library-modal-box"
               role="dialog"
               aria-modal="true"
               aria-label="Document Library"
               onClick={(e) => e.stopPropagation()}
-              style={{ maxWidth: 760 }}
             >
-              <div className="modal-header">
-                <div>
-                  <h3 style={{ margin: 0 }}>Document Library</h3>
-                  <p style={{ color: "var(--text-muted)", fontSize: 12, margin: "3px 0 0" }}>
-                    {docs.length} indexed documents available for semantic search and citation grounded answers.
+              <div className="modal-header library-modal-header">
+                <div className="library-header-copy">
+                  <div className="library-title-heading">
+                    <svg className="library-title-icon" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                      <polyline points="14 2 14 8 20 8" />
+                      <line x1="16" y1="13" x2="8" y2="13" />
+                      <line x1="16" y1="17" x2="8" y2="17" />
+                      <line x1="10" y1="9" x2="8" y2="9" />
+                    </svg>
+                    <h3>Document Library</h3>
+                  </div>
+                  <p className="library-header-subtitle">
+                    {docs.length} indexed document{docs.length !== 1 ? "s" : ""} available for semantic search and citation grounded answers.
                   </p>
                 </div>
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
+                <div className="library-header-actions">
                   <button
                     type="button"
-                    className="btn-primary"
-                    style={{ padding: "8px 14px", fontSize: 12 }}
+                    className="btn-primary library-upload-btn"
                     onClick={() => {
                       inputRef.current?.click();
                     }}
                     disabled={uploading}
                   >
-                    + Upload File
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M4 14.899A7 7 0 1 1 15.71 8h1.79a4.5 4.5 0 0 1 2.5 8.242" />
+                      <path d="M12 12v9" />
+                      <path d="m16 16-4-4-4 4" />
+                    </svg>
+                    <span>Upload File</span>
                   </button>
                   <button
                     type="button"
-                    className="modal-close-btn"
+                    className="library-close-btn"
                     onClick={() => setAllDocsOpen(false)}
+                    aria-label="Close Document Library"
                   >
-                    ✕
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <line x1="18" y1="6" x2="6" y2="18" />
+                      <line x1="6" y1="6" x2="18" y2="18" />
+                    </svg>
                   </button>
                 </div>
               </div>
 
-              {/* SEARCH & FILTERS BAR */}
-              <div style={{ display: "flex", gap: 10, alignItems: "center", marginBottom: 16, flexWrap: "wrap" }}>
-                <div style={{ flex: 1, minWidth: 200, position: "relative" }}>
+              {/* SEARCH, FORMAT FILTERS & SORT */}
+              <div className="library-controls">
+                <div className="library-search-wrap">
+                  <svg className="library-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="11" cy="11" r="8" />
+                    <line x1="21" y1="21" x2="16.65" y2="16.65" />
+                  </svg>
                   <input
                     type="text"
-                    className="settings-input"
+                    className="settings-input library-search-input"
                     placeholder="Search by filename..."
                     value={docSearchQuery}
                     onChange={(e) => setDocSearchQuery(e.target.value)}
-                    style={{ padding: "8px 12px", fontSize: 13 }}
                   />
                   {docSearchQuery && (
                     <button
                       type="button"
+                      className="library-search-clear"
                       onClick={() => setDocSearchQuery("")}
-                      style={{ position: "absolute", right: 10, top: "50%", transform: "translateY(-50%)", background: "none", border: 0, color: "var(--text-muted)", cursor: "pointer", fontSize: 13 }}
+                      aria-label="Clear search"
                     >
                       ✕
                     </button>
                   )}
                 </div>
 
-                {/* FORMAT PILLS */}
-                <div style={{ display: "flex", gap: 6 }}>
+                <div className="library-format-pills">
                   {(["all", "pdf", "doc", "txt", "md"] as const).map((fmt) => {
                     const isActive = docFormatFilter === fmt;
+                    const labelMap: Record<typeof fmt, string> = {
+                      all: "All",
+                      pdf: "PDF",
+                      doc: "DOC",
+                      txt: "TXT",
+                      md: "MD",
+                    };
                     return (
                       <button
                         key={fmt}
                         type="button"
-                        className={`doc-filter-pill ${isActive ? "doc-filter-pill-active" : ""}`}
+                        className={`doc-filter-pill library-fmt-pill fmt-${fmt} ${isActive ? "doc-filter-pill-active" : ""}`}
                         onClick={() => setDocFormatFilter(fmt)}
-                        style={{
-                          background: isActive
-                            ? (theme === "dark" ? "#4f46e5" : "#2563eb")
-                            : (theme === "dark" ? "#172235" : "#f1f5f9"),
-                          color: isActive
-                            ? "#ffffff"
-                            : (theme === "dark" ? "#94a3b8" : "#475569"),
-                          borderColor: isActive
-                            ? (theme === "dark" ? "#6366f1" : "#3b82f6")
-                            : (theme === "dark" ? "#24344d" : "#cbd5e1"),
-                          boxShadow: isActive
-                            ? (theme === "dark"
-                                ? "0 4px 16px rgba(99, 102, 241, 0.5)"
-                                : "0 4px 14px rgba(37, 99, 235, 0.35)")
-                            : "none",
-                        }}
                       >
-                        {fmt.toUpperCase()}
+                        {fmt === "all" && (
+                          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <polygon points="12 2 2 7 12 12 22 7 12 2" />
+                            <polyline points="2 17 12 22 22 17" />
+                            <polyline points="2 12 12 17 22 12" />
+                          </svg>
+                        )}
+                        {fmt === "pdf" && (
+                          <span className="fmt-mini-badge fmt-mini-pdf">PDF</span>
+                        )}
+                        {fmt === "doc" && (
+                          <span className="fmt-mini-badge fmt-mini-doc">W</span>
+                        )}
+                        {fmt === "txt" && (
+                          <svg className="fmt-icon-txt" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round">
+                            <line x1="4" y1="7" x2="20" y2="7" />
+                            <line x1="4" y1="12" x2="16" y2="12" />
+                            <line x1="4" y1="17" x2="12" y2="17" />
+                          </svg>
+                        )}
+                        {fmt === "md" && (
+                          <span className="fmt-mini-badge fmt-mini-md">M↓</span>
+                        )}
+                        <span>{labelMap[fmt]}</span>
                       </button>
                     );
                   })}
                 </div>
 
-                {/* SORT SELECT */}
-                <select
-                  className="settings-select"
-                  value={docSortBy}
-                  onChange={(e) => setDocSortBy(e.target.value as "date" | "name" | "size")}
-                  style={{ width: "auto", padding: "7px 12px", fontSize: 12 }}
-                >
-                  <option value="date">Newest First</option>
-                  <option value="name">Name (A-Z)</option>
-                  <option value="size">File Size</option>
-                </select>
+                <div className="library-sort-row">
+                  <div className="library-sort-pill">
+                    <svg className="library-sort-arrows" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="m7 15 5 5 5-5" />
+                      <path d="m7 9 5-5 5 5" />
+                    </svg>
+                    <select
+                      className="library-sort-select"
+                      value={docSortBy}
+                      onChange={(e) => setDocSortBy(e.target.value as "date" | "name" | "size")}
+                      aria-label="Sort documents"
+                    >
+                      <option value="date">Newest First</option>
+                      <option value="name">Name (A-Z)</option>
+                      <option value="size">File Size</option>
+                    </select>
+                    <svg className="library-sort-caret" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="6 9 12 15 18 9" />
+                    </svg>
+                  </div>
+                </div>
               </div>
 
               {/* MULTI-SELECT ACTION BAR */}
-              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", padding: "8px 12px", background: "var(--bg-card)", borderRadius: 10, border: "1px solid var(--border-subtle)", marginBottom: 8 }}>
-                <span style={{ fontSize: 12, fontWeight: 600, color: "var(--navy-dark)" }}>
-                  {selectedDocIds.length === 0 ? "Searching all documents" : `${selectedDocIds.length} of ${docs.length} documents selected`}
+              <div className="library-selection-bar">
+                <span className="library-selection-status">
+                  {selectedDocIds.length === 0
+                    ? "Searching all documents"
+                    : `${selectedDocIds.length} of ${docs.length} selected`}
                 </span>
-                <div style={{ display: "flex", gap: 6 }}>
-                  <button type="button" className="btn-secondary" style={{ padding: "4px 10px", fontSize: 11 }} onClick={selectAllDocs}>
-                    Select All
+                <div className="library-selection-btns">
+                  <button
+                    type="button"
+                    className="library-mini-btn"
+                    onClick={selectAllDocs}
+                    disabled={docs.length === 0 || selectedDocIds.length === docs.length}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <rect x="3" y="3" width="18" height="18" rx="4" />
+                      <polyline points="9 12 11 14 15 10" />
+                    </svg>
+                    <span>Select All</span>
                   </button>
-                  <button type="button" className="btn-secondary" style={{ padding: "4px 10px", fontSize: 11 }} onClick={clearDocSelection}>
-                    Clear (All Docs)
+                  <button
+                    type="button"
+                    className="library-mini-btn"
+                    onClick={clearDocSelection}
+                    disabled={selectedDocIds.length === 0}
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <polyline points="3 6 5 6 21 6" />
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                    </svg>
+                    <span>
+                      {selectedDocIds.length > 0 ? `Clear (${selectedDocIds.length})` : "Clear (All Docs)"}
+                    </span>
                   </button>
                 </div>
               </div>
 
               {/* DOCUMENTS LIST */}
-              <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: "50vh", overflowY: "auto", paddingRight: 4 }}>
+              <div className="library-docs-list">
                 {filteredDocs.map((d) => {
                   const badge = getFileBadge(d.filename);
                   const isSelected = selectedDocIds.includes(d.id);
                   return (
                     <div
                       key={d.id}
-                      style={{
-                        display: "flex",
-                        alignItems: "center",
-                        gap: 12,
-                        padding: "12px 14px",
-                        borderRadius: 12,
-                        border: isSelected ? "2px solid #3b82f6" : "1px solid var(--border-subtle)",
-                        background: isSelected ? "rgba(59, 130, 246, 0.08)" : "var(--bg-card)",
-                        transition: "all 0.15s ease",
-                        cursor: "pointer",
-                      }}
+                      className={`library-doc-card ${isSelected ? "selected" : ""}`}
                       onClick={() => toggleDocSelection(d.id)}
                     >
-                      <input
-                        type="checkbox"
-                        checked={isSelected}
-                        onChange={(e) => {
-                          e.stopPropagation();
-                          toggleDocSelection(d.id);
-                        }}
-                        style={{ cursor: "pointer", width: 16, height: 16, accentColor: "#3b82f6" }}
-                      />
-                      <div className={"file-type-badge " + badge.className}>
-                        {badge.label}
+                      <div className="library-doc-main">
+                        <input
+                          type="checkbox"
+                          className="library-doc-checkbox"
+                          checked={isSelected}
+                          onChange={(e) => {
+                            e.stopPropagation();
+                            toggleDocSelection(d.id);
+                          }}
+                          aria-label={`Select ${d.filename}`}
+                        />
+                        <div className={"library-file-badge " + badge.className}>
+                          <span className="library-file-fold" aria-hidden="true" />
+                          <span className="library-file-label">{badge.label}</span>
+                        </div>
+
+                        <div className="library-doc-info">
+                          <div className="library-doc-title-row">
+                            <strong className="library-doc-filename" title={d.filename}>
+                              {d.filename}
+                            </strong>
+                            {isSelected && (
+                              <span className="library-doc-selected-tag">
+                                Selected
+                              </span>
+                            )}
+                          </div>
+                          <div className="library-doc-meta">
+                            {formatBytes(d.byte_size)} • {d.page_count} pages • {d.chunk_count} passages • Added {getRelativeTime(d.uploaded_at)}
+                          </div>
+                        </div>
                       </div>
 
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-                          <strong style={{ fontSize: 13, color: "var(--navy-dark)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                            {d.filename}
-                          </strong>
-                          {isSelected && (
-                            <span style={{ fontSize: 10, fontWeight: 700, color: "#3b82f6", background: "rgba(59, 130, 246, 0.15)", padding: "1px 6px", borderRadius: 4 }}>
-                              Selected
-                            </span>
-                          )}
-                        </div>
-                        <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 3 }}>
-                          {formatBytes(d.byte_size)} • {d.page_count} pages • {d.chunk_count} passages • Added {getRelativeTime(d.uploaded_at)}
-                        </div>
-                      </div>
-
-                      <div style={{ display: "flex", alignItems: "center", gap: 8, flexShrink: 0 }} onClick={(e) => e.stopPropagation()}>
+                      <div className="library-doc-actions" onClick={(e) => e.stopPropagation()}>
                         <button
                           type="button"
-                          className="btn-secondary"
-                          style={{
-                            padding: "6px 12px",
-                            fontSize: 11.5,
-                            borderRadius: 8,
-                            background: isSelected ? "rgba(59, 130, 246, 0.15)" : undefined,
-                            borderColor: isSelected ? "#3b82f6" : undefined,
-                            color: isSelected ? "#3b82f6" : undefined,
-                          }}
+                          className={`library-select-btn ${isSelected ? "selected" : ""}`}
                           onClick={() => toggleDocSelection(d.id)}
                         >
                           {isSelected ? "✓ Selected" : "+ Select"}
@@ -4061,12 +4350,17 @@ export default function HomePage() {
 
                         <button
                           type="button"
-                          className="settings-btn-danger"
-                          style={{ padding: "6px 10px", fontSize: 11.5, borderRadius: 8 }}
+                          className="library-delete-btn"
                           title="Delete document"
+                          aria-label={`Delete ${d.filename}`}
                           onClick={() => void removeDoc(d)}
                         >
-                          🗑️
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <polyline points="3 6 5 6 21 6" />
+                            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                            <line x1="10" y1="11" x2="10" y2="17" />
+                            <line x1="14" y1="11" x2="14" y2="17" />
+                          </svg>
                         </button>
                       </div>
                     </div>
