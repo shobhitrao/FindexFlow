@@ -186,6 +186,7 @@ export default function LoginPage() {
 
   return (
     <main
+      className="login-page"
       style={{
         ...styles.page,
         background: isDark ? "#0b111e" : "#fbf9f4",

@@ -1386,10 +1386,19 @@ export default function HomePage() {
   // Abort Controller for Streaming
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  // Mobile drawer & workspace drag-and-drop upload state
+  // Desktop sidebar collapse, mobile drawer & workspace drag-and-drop upload state
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const dragCounterRef = useRef(0);
+
+  function toggleSidebar() {
+    if (typeof window !== "undefined" && window.innerWidth <= 980) {
+      setMobileMenuOpen((prev) => !prev);
+    } else {
+      setSidebarCollapsed((prev) => !prev);
+    }
+  }
 
   function openUserProfile() {
     if (user?.display_name) {
@@ -2605,7 +2614,7 @@ export default function HomePage() {
 
   return (
     <div
-      className="app-shell"
+      className={"app-shell" + (sidebarCollapsed ? " sidebar-collapsed" : "")}
       data-theme={theme}
       onDragEnter={handleWorkspaceDragEnter}
       onDragOver={handleWorkspaceDragOver}
@@ -2912,10 +2921,11 @@ export default function HomePage() {
         <header className="top-navbar">
           <button
             type="button"
-            className="nav-icon-btn mobile-menu-btn"
-            onClick={() => setMobileMenuOpen(true)}
-            aria-label="Open navigation menu"
-            title="Menu"
+            className="nav-icon-btn sidebar-toggle-btn"
+            onClick={toggleSidebar}
+            aria-label="Toggle sidebar"
+            aria-expanded={!sidebarCollapsed}
+            title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="3" y1="6" x2="21" y2="6" />
@@ -4414,7 +4424,7 @@ export default function HomePage() {
 
                   <div className="settings-card">
                     <div className="settings-card-title">Workspace Details</div>
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 12, fontSize: 12.5, color: "var(--text-secondary)" }}>
+                    <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))", gap: 12, fontSize: 12.5, color: "var(--text-secondary)" }}>
                       <div><b>Workspace Plan:</b> Local Pro (Unlimited)</div>
                       <div><b>Account ID:</b> <code style={{ fontSize: 11 }}>{user?.id?.slice(0, 8)}...</code></div>
                       <div><b>Member Since:</b> {user?.created_at ? new Date(user.created_at).toLocaleDateString() : "Active"}</div>
