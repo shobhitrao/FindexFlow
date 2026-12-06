@@ -193,39 +193,6 @@ export default function LoginPage() {
         color: isDark ? "#f3f6fa" : "#0d2137",
       }}
     >
-      <div style={styles.topRightThemeToggle}>
-        <button
-          type="button"
-          onClick={toggleTheme}
-          style={{
-            ...styles.themeBtn,
-            background: isDark ? "#131d2e" : "#ffffff",
-            borderColor: isDark ? "#24344d" : "#e8e5dc",
-            color: isDark ? "#94a3b8" : "#576472",
-          }}
-          title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
-          aria-label="Toggle theme"
-        >
-          {isDark ? (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="5" />
-              <line x1="12" y1="1" x2="12" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="23" />
-              <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
-              <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
-              <line x1="1" y1="12" x2="3" y2="12" />
-              <line x1="21" y1="12" x2="23" y2="12" />
-              <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
-              <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
-            </svg>
-          ) : (
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
-            </svg>
-          )}
-        </button>
-      </div>
-
       <section
         className="login-card"
         style={{
@@ -237,21 +204,58 @@ export default function LoginPage() {
             : "0 24px 60px -10px rgba(12, 35, 64, 0.16), 0 10px 24px -4px rgba(12, 35, 64, 0.08), 0 0 1px rgba(12, 35, 64, 0.12)",
         }}
       >
-        <div style={styles.logo}>
-          <img
-            src="/logo.png"
-            alt="FindexFlow"
-            style={{ width: "32px", height: "32px", objectFit: "contain" }}
-          />
+        <div style={styles.cardTopRow}>
+          <div style={styles.logo}>
+            <img
+              src="/logo.png"
+              alt="FindexFlow"
+              width={32}
+              height={32}
+              loading="eager"
+              decoding="sync"
+              style={{ width: "32px", height: "32px", objectFit: "contain", display: "block" }}
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            style={{
+              ...styles.themeBtn,
+              background: isDark ? "#172235" : "#fbf9f4",
+              borderColor: isDark ? "#283a54" : "#e2dfd5",
+              color: isDark ? "#94a3b8" : "#475569",
+            }}
+            title={isDark ? "Switch to Light Mode" : "Switch to Dark Mode"}
+            aria-label="Toggle theme"
+          >
+            {isDark ? (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <circle cx="12" cy="12" r="5" />
+                <line x1="12" y1="1" x2="12" y2="3" />
+                <line x1="12" y1="21" x2="12" y2="23" />
+                <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                <line x1="1" y1="12" x2="3" y2="12" />
+                <line x1="21" y1="12" x2="23" y2="12" />
+                <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+              </svg>
+            ) : (
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+              </svg>
+            )}
+          </button>
         </div>
 
-        <h1 style={{ ...styles.brand, color: isDark ? "#f3f6fa" : "#0d2137" }}>FindexFlow</h1>
-        <p style={{ ...styles.subtitle, color: isDark ? "#94a3b8" : "#64748b" }}>
+        <h1 className="login-brand" style={{ ...styles.brand, color: isDark ? "#f3f6fa" : "#0d2137" }}>FindexFlow</h1>
+        <p className="login-subtitle" style={{ ...styles.subtitle, color: isDark ? "#94a3b8" : "#64748b" }}>
           Your documents. Your knowledge. One workspace.
         </p>
 
         {mode !== "forgot" ? (
-          <div style={{ ...styles.tabs, background: isDark ? "#101826" : "#f4f2ed" }}>
+          <div className="login-tabs" style={{ ...styles.tabs, background: isDark ? "#101826" : "#f4f2ed" }}>
             <button
               type="button"
               onClick={() => {
@@ -331,7 +335,7 @@ export default function LoginPage() {
             : "Reset your password"}
         </h2>
 
-        <p style={{ ...styles.description, color: isDark ? "#94a3b8" : "#64748b" }}>
+        <p className="login-description" style={{ ...styles.description, color: isDark ? "#94a3b8" : "#64748b" }}>
           {mode === "login"
             ? "Sign in to access your private document workspace."
             : mode === "register"
@@ -339,7 +343,7 @@ export default function LoginPage() {
             : "Enter your registered email to set a new password."}
         </p>
 
-        <form onSubmit={handleSubmit} method="POST" style={styles.form}>
+        <form className="login-form" onSubmit={handleSubmit} method="POST" style={styles.form}>
           {storageWarning && (
             <div
               role="status"
@@ -697,7 +701,7 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <p style={{ ...styles.footer, color: isDark ? "#64748b" : "#92979c" }}>
+        <p className="login-footer" style={{ ...styles.footer, color: isDark ? "#64748b" : "#92979c" }}>
           Your account and documents are private to you.
         </p>
       </section>
@@ -707,7 +711,7 @@ export default function LoginPage() {
 
 const styles: Record<string, React.CSSProperties> = {
   page: {
-    minHeight: "100vh",
+    minHeight: "100dvh",
     display: "grid",
     placeItems: "center",
     padding: "24px",
@@ -715,43 +719,45 @@ const styles: Record<string, React.CSSProperties> = {
     fontFamily: "'Plus Jakarta Sans', -apple-system, sans-serif",
     transition: "background-color 0.2s ease, color 0.2s ease",
   },
-  topRightThemeToggle: {
-    position: "absolute",
-    top: "20px",
-    right: "24px",
+  cardTopRow: {
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "space-between",
+    marginBottom: "16px",
   },
   themeBtn: {
-    width: "40px",
-    height: "40px",
+    width: "38px",
+    height: "38px",
     borderRadius: "50%",
     border: "1px solid",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     cursor: "pointer",
-    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.08)",
+    boxShadow: "0 2px 8px rgba(0, 0, 0, 0.06)",
     transition: "all 0.15s ease",
+    flexShrink: 0,
   },
   card: {
     width: "100%",
     maxWidth: "430px",
-    padding: "38px",
+    padding: "36px",
     border: "1px solid",
     borderRadius: "20px",
     transition: "background-color 0.2s ease, border-color 0.2s ease",
   },
   logo: {
-    width: "52px",
-    height: "52px",
+    width: "50px",
+    height: "50px",
     display: "flex",
     alignItems: "center",
     justifyContent: "center",
     borderRadius: "14px",
     background: "#ffffff",
     border: "1.5px solid rgba(13, 33, 55, 0.12)",
-    marginBottom: "16px",
     boxShadow: "0 4px 14px rgba(13, 33, 55, 0.08)",
     padding: "6px",
+    flexShrink: 0,
   },
   brand: {
     fontSize: "26px",

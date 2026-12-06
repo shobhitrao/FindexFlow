@@ -4766,10 +4766,29 @@ body::after {
 
 @media (max-width: 480px) {
   .login-page {
-    padding: 14px !important;
+    padding: 12px !important;
   }
   .login-card {
-    padding: 24px 18px !important;
+    padding: 22px 18px !important;
+    border-radius: 16px !important;
+  }
+  .login-brand {
+    font-size: 23px !important;
+  }
+  .login-subtitle {
+    margin-bottom: 18px !important;
+  }
+  .login-tabs {
+    margin-bottom: 18px !important;
+  }
+  .login-description {
+    margin-bottom: 16px !important;
+  }
+  .login-form {
+    gap: 13px !important;
+  }
+  .login-footer {
+    margin-top: 16px !important;
   }
 }
 
