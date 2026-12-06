@@ -4289,21 +4289,21 @@ input:-webkit-autofill:active {
 
 @media (max-width: 640px) {
   .top-navbar {
-    padding: 10px 12px;
+    padding: 10px 14px;
     gap: 8px;
   }
   .top-navbar-actions {
     gap: 6px;
   }
   .nav-icon-btn {
-    width: 34px;
-    height: 34px;
+    width: 32px;
+    height: 32px;
   }
   .search-bar-wrap {
     min-width: 0;
   }
   .search-bar-wrap svg {
-    left: 11px;
+    left: 10px;
     width: 14px;
     height: 14px;
   }
@@ -4311,17 +4311,17 @@ input:-webkit-autofill:active {
     display: none;
   }
   .search-input {
-    height: 36px;
-    padding: 0 12px 0 32px;
+    height: 35px;
+    padding: 0 12px 0 30px;
     font-size: 12.5px;
   }
   .page-container {
-    padding: 4px 12px 20px;
-    gap: 16px;
-    min-height: calc(100vh - 140px);
+    padding: 6px 16px 24px;
+    gap: 18px;
+    min-height: calc(100dvh - 150px);
   }
   .hero-banner {
-    padding: 4px 0 2px;
+    padding: 2px 0;
     gap: 10px;
   }
   .hero-left {
@@ -4332,7 +4332,7 @@ input:-webkit-autofill:active {
     padding: 4px 10px;
   }
   .hero-title {
-    font-size: 26px;
+    font-size: 27px;
     line-height: 1.12;
     letter-spacing: -0.7px;
   }
@@ -4342,7 +4342,8 @@ input:-webkit-autofill:active {
   }
   .hero-cta-group {
     flex-wrap: wrap;
-    gap: 8px;
+    gap: 10px;
+    margin-top: 2px;
   }
   .btn-primary,
   .btn-secondary {
@@ -4353,37 +4354,34 @@ input:-webkit-autofill:active {
     justify-content: center;
   }
   .hero-features-row {
-    gap: 8px 14px;
-    margin-top: 4px;
-    padding-top: 8px;
-  }
-  .feature-pill {
-    font-size: 11px;
-    gap: 6px;
-  }
-  .feature-icon-circle {
-    width: 22px;
-    height: 22px;
-    font-size: 11px;
+    display: none;
   }
   .lower-dashboard-grid {
-    gap: 12px;
+    gap: 14px;
+    margin-bottom: 12px;
   }
   .dashboard-card {
-    padding: 14px;
+    padding: 15px 16px;
     border-radius: 16px;
   }
+  .card-topbar {
+    margin-bottom: 12px;
+  }
   .recent-doc-item {
-    padding: 10px;
+    padding: 10px 12px;
     gap: 10px;
+  }
+  .no-docs-hint {
+    padding: 16px 12px;
+    font-size: 12.5px;
   }
   .quick-actions-grid {
     grid-template-columns: 1fr 1fr;
-    gap: 8px;
+    gap: 10px;
   }
   .action-tile {
-    padding: 12px 8px;
-    gap: 6px;
+    padding: 13px 10px;
+    gap: 7px;
     border-radius: 12px;
     font-size: 12px;
   }
@@ -4417,29 +4415,30 @@ input:-webkit-autofill:active {
     padding: 10px 14px;
   }
   .composer-dock {
-    padding: 6px 10px 8px;
-    gap: 5px;
+    padding: 10px 14px calc(10px + env(safe-area-inset-bottom, 0px));
+    gap: 6px;
   }
   .composer-card {
     border-radius: 16px;
   }
   .composer-textarea-wrap {
-    padding: 8px 12px 2px;
+    padding: 8px 14px 0;
   }
   .composer-textarea {
-    font-size: 14px;
+    font-size: 13.5px;
+    min-height: 22px;
   }
   .composer-bottom-bar {
     flex-wrap: wrap;
-    padding: 2px 6px 6px 8px;
+    padding: 2px 8px 6px 10px;
     gap: 6px;
   }
   .composer-dock-caption {
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 2px 6px;
-    font-size: 10px;
-    line-height: 1.3;
+    font-size: 10.5px;
+    line-height: 1.2;
+  }
+  .composer-dock-caption span:nth-child(n+2) {
+    display: none;
   }
   .scope-dropdown-menu {
     width: min(270px, calc(100vw - 32px));
