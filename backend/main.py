@@ -71,7 +71,14 @@ from ragchat.config import (
     OLLAMA_MODEL_NAME,
 )
 from ragchat.embeddings import load_embedding_model
-from ragchat.generator import check_ollama, generate_answer, generate_answer_stream, strip_trailing_references
+from ragchat.generator import (
+    check_ollama,
+    generate_answer,
+    generate_answer_stream,
+    get_assistant_self_answer,
+    is_assistant_query,
+    strip_trailing_references,
+)
 from ragchat.ingest import index_document
 from ragchat.retrieval import retrieve
 from ragchat.storage import (
@@ -1408,6 +1415,34 @@ async def chat(
                 )
 
     # --------------------------------------------------------
+    # Answer direct questions about FindexFlow / the assistant itself
+    # --------------------------------------------------------
+
+    if is_assistant_query(question):
+        self_answer = get_assistant_self_answer(question)
+        if request.conversation_id:
+            await run_in_threadpool(
+                add_message,
+                request.conversation_id,
+                "user",
+                question,
+                user_id=user_id,
+            )
+            await run_in_threadpool(
+                add_message,
+                request.conversation_id,
+                "assistant",
+                self_answer,
+                [],
+                user_id=user_id,
+            )
+        return ChatResponse(
+            answer=self_answer,
+            sources=[],
+            model=OLLAMA_MODEL_NAME,
+        )
+
+    # --------------------------------------------------------
     # Load only this user's documents
     # --------------------------------------------------------
 
@@ -1748,6 +1783,41 @@ async def chat_stream(
                     status_code=404,
                     detail=f"Selected document '{did}' not found.",
                 )
+
+    # Handle direct questions about FindexFlow / the assistant itself cleanly (no unrelated doc retrieval)
+    if is_assistant_query(question):
+        self_answer = get_assistant_self_answer(question)
+        if request.conversation_id:
+            await run_in_threadpool(
+                add_message,
+                request.conversation_id,
+                "user",
+                question,
+                user_id=user_id,
+            )
+
+        def self_event_generator():
+            yield f"data: {json.dumps({'type': 'sources', 'sources': [], 'model': OLLAMA_MODEL_NAME})}\n\n"
+            yield f"data: {json.dumps({'type': 'token', 'token': self_answer})}\n\n"
+            if request.conversation_id and self_answer:
+                add_message(
+                    request.conversation_id,
+                    "assistant",
+                    self_answer,
+                    [],
+                    user_id=user_id,
+                )
+            yield f"data: {json.dumps({'type': 'done', 'full_text': self_answer, 'sources': []})}\n\n"
+
+        return StreamingResponse(
+            self_event_generator(),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "Connection": "keep-alive",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     # 2. Check user documents
     documents = await run_in_threadpool(

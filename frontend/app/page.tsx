@@ -2480,7 +2480,7 @@ export default function HomePage() {
   // CHAT STREAM
   async function sendQuestion(overrideText?: string) {
     const text = (overrideText !== undefined ? overrideText : question).trim();
-    if (!text || loading || !docs.length) return;
+    if (!text || loading) return;
 
     if (overrideText === undefined) {
       setQuestion("");
@@ -3910,12 +3910,12 @@ export default function HomePage() {
                       : selectedDocIds.length > 1
                       ? `Ask about ${selectedDocIds.length} selected documents...`
                       : "Ask anything about your documents..."
-                    : "Upload a document to start asking questions..."
+                    : "Ask about FindexFlow, or upload a document to start..."
                 }
                 value={question}
                 onChange={(e) => setQuestion(e.target.value)}
                 onKeyDown={onKeyDown}
-                disabled={!online || loading || !docs.length}
+                disabled={!online || loading}
               />
             </div>
 
@@ -4068,7 +4068,7 @@ export default function HomePage() {
                   <button
                     type="submit"
                     className="composer-send-circle-btn"
-                    disabled={!question.trim() || !docs.length}
+                    disabled={!question.trim()}
                     aria-label="Send"
                     title="Send message (Enter)"
                   >
