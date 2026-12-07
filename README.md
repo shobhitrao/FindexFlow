@@ -166,16 +166,13 @@ rag-chatbot/
 │   │   ├── pdf_loader.py      # PDF parsing and page-level metadata extractor
 │   │   ├── retrieval.py       # Dense vector search + BM25 Reciprocal Rank Fusion
 │   │   └── storage.py         # User auth, sessions, SQLite/Neon storage layer
-│   ├── data/                  # Local SQLite database & persistence
-│   │   ├── .gitkeep
-│   │   └── rag_chatbot.sqlite3
-│   ├── tests/                 # Automated test harnesses and benchmark reports
+│   ├── data/                  # Local SQLite database directory
+│   │   └── .gitkeep
+│   ├── tests/                 # Automated test harnesses
 │   │   ├── test_auth_isolation.py
 │   │   ├── test_security_audit.py
 │   │   ├── test_live_cloud_e2e.py
-│   │   ├── evaluate_rag_quality.py
-│   │   ├── baseline_evaluation_report.json
-│   │   └── improved_evaluation_report.json
+│   │   └── evaluate_rag_quality.py
 │   ├── main.py                # FastAPI HTTP & SSE application entrypoint
 │   └── __init__.py
 ├── frontend/                  # Next.js 16.4.3 (App Router) + React 19 + TypeScript
@@ -190,10 +187,6 @@ rag-chatbot/
 │   ├── package.json           # Frontend dependencies & npm scripts
 │   ├── tsconfig.json          # TypeScript compiler configuration
 │   └── vercel.json            # Vercel deployment headers
-├── docs/                      # Project documentation, audit reports & interview guides
-│   ├── AUDIT_REPORT.md
-│   ├── FindexFlow_Interview_Preparation_Notes.html
-│   └── FindexFlow_Interview_Preparation_Notes.pdf
 ├── render.yaml                # Render cloud deployment specification
 ├── requirements.txt           # Python dependencies for cloud & local setup
 ├── .env.example               # Environment variables template
