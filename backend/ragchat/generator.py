@@ -25,40 +25,90 @@ logger = logging.getLogger("findexflow")
 NO_ANSWER = "I could not find the answer in the uploaded documents."
 
 ASSISTANT_INTRO = (
-    "I am **FindexFlow**, an intelligent AI document assistant. "
-    "I analyze your uploaded documents (PDF, DOCX, TXT) and answer questions strictly based on their content."
+    "**FindexFlow** is your private AI document workspace and grounded knowledge assistant.\n\n"
+    "### What FindexFlow Does\n"
+    "- **Ask & Understand Your Docs**: Upload **PDF**, **DOCX**, **TXT**, or **Markdown (.md)** files and ask questions in natural language.\n"
+    "- **Verified Page Citations**: Every document answer is strictly grounded in your indexed files with clickable page numbers and exact source excerpts.\n"
+    "- **Smart Library & Scope Controls**: Search across your full library or filter to specific documents, and export conversations as **PDF** or **Markdown**.\n\n"
+    "Upload a document or select one from your library to get started!"
 )
 
 
 def is_assistant_query(query: str) -> bool:
-    """Check if the user is asking about the bot/assistant itself."""
+    """Check if the user is asking about FindexFlow or the assistant itself."""
     if not query:
         return False
     q = query.strip().lower()
-    q_clean = re.sub(r"[^\w\s]", "", q)
+    # Collapse punctuation and extra whitespace (e.g. "what  is findexflow ?" -> "what is findexflow")
+    q_clean = re.sub(r"[^\w\s]", " ", q)
+    q_clean = re.sub(r"\s+", " ", q_clean).strip()
+    if not q_clean:
+        return False
+
+    # Direct FindexFlow / app-level self questions
+    if re.search(r"\b(findexflow|findex flow)\b", q_clean):
+        return True
+
     patterns = [
         r"\bwho (are|r) (you|u)\b",
         r"\bwhat (are|r) (you|u)\b",
-        r"\bwhat('?s| is) your name\b",
+        r"\bwhat( s| is) your (name|purpose|role|job)\b",
         r"\btell me about (yourself|you)\b",
-        r"\bintroduce yourself\b",
-        r"\bwhat can you do\b",
-        r"\bwhat are your (features|capabilities)\b",
-        r"\bwho (made|created|built|developed) (you|this)\b",
-        r"\bwhat('?s| is) findexflow\b",
-        r"\bhow can you help\b",
-        r"\bhow do you work\b",
-        r"^help\b",
-        # Hindi / Hinglish
-        r"\b(tum|aap) k(au|o)n ho\b",
-        r"\bapne? b(aa|a)re me\b",
-        r"\bapna (parichay|intro)\b",
-        r"\b(tum|aap) kya kar sakte ho\b",
-        r"\bkya kar sakte ho\b",
-        r"\b(tumhara|aapka) naam kya hai\b",
-        r"\bfindexflow kya hai\b",
+        r"\b(about|introduce|describe|explain) yourself\b",
+        r"\babout (you|this app|this bot|this chatbot|this assistant|this platform|this tool|this website|this system|this workspace)\b",
+        r"\bwhat (can|do) (you|this app|this chatbot|this assistant|this tool|this website) do\b",
+        r"\bwhat (are )?your (features|capabilities|uses|benefits)\b",
+        r"\bwhat (features|capabilities|file types|files|formats) (do you|does this app|does this|are) support\b",
+        r"\bwhich (files|formats|documents|file types) (can i upload|do you support|are supported)\b",
+        r"\bhow (can you|do you|to) (help|work|use you|use this app|use this tool)\b",
+        r"\bhow does (this app|this chatbot|this assistant|this website|this platform|this tool|this system) work\b",
+        r"\bwhat is this (app|bot|chatbot|assistant|platform|workspace|website|tool|system)\b",
+        r"\bwho (made|created|built|developed|designed|owns) (you|this|this app|this chatbot|this website|this platform)\b",
+        r"\b(are you|r u) (an? )?(ai|bot|chatbot|assistant|human|chatgpt|gpt|llm|claude)\b",
+        r"\b(which|what) (ai|llm|model) (are you|do you use)\b",
+        r"^help( me)?$",
+        # Hindi / Hinglish self-queries
+        r"\b(tum|tu|aap) (kya|kaun|kon) ho\b",
+        r"\b(tumhara|tumara|aapka|apka|tera) naam kya (hai|h)\b",
+        r"\b(apne|apne aap|khud|is app|is chatbot|is website)(?: ke)? b(aa|a)re m(ein|e|ai)?\b",
+        r"\b(apna|khud ka) (parichay|intro|introduction)\b",
+        r"\b(tum|aap|ye|yeh) kya (karta|karti|kar sakte|kr sakte|kr skte) (hai|ho|h)\b",
+        r"\bkya (kar sakte|kr sakte|kr skte) (ho|hain|h)\b",
+        r"\b(tumhe|tujhe|aapko|ye app|yeh app|ise) kisne (banaya|bnaya|create kiya|develop kiya)\b",
+        r"\b(ye|yeh) (app|chatbot|website|tool|workspace|assistant) kya (hai|h)\b",
+        r"\b(tum|aap|ye|yeh) kaise (kaam|work) (karta|karte|karti) (hai|ho|h)\b",
     ]
     return any(re.search(pat, q_clean) for pat in patterns)
+
+
+def get_assistant_self_answer(query: str) -> str:
+    """Return an accurate, structured self-description tailored to the user's question about FindexFlow."""
+    q = (query or "").strip().lower()
+    q_clean = re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", q)).strip()
+
+    if re.search(r"\b(how|work|use|kaise|step)\b", q_clean):
+        return (
+            "### How FindexFlow Works\n"
+            "1. **Upload & Index**: Upload **PDF**, **DOCX**, **TXT**, or **Markdown (.md)** files. FindexFlow extracts text page-by-page, chunks it, and builds both semantic vector embeddings and keyword search indexes.\n"
+            "2. **Choose Your Scope**: Ask across your **entire Document Library** or filter to one or more specific files.\n"
+            "3. **Get Citation-Grounded Answers**: FindexFlow retrieves the top matching passages and generates a clear response with **inline citations** (`[1]`, `[2]`) linked directly to the exact source pages."
+        )
+
+    if re.search(r"\b(feature|features|capabilit|what can you do|kya kar|format|file|formats|help|uses)\b", q_clean):
+        return (
+            "### What I Can Do in FindexFlow\n"
+            "- **Grounded Document Q&A**: Answer factual questions, summarize sections, compare concepts, and extract formulas or code from your uploaded files.\n"
+            "- **Multi-Format Support**: Works with **PDF**, **DOCX / DOC**, **TXT**, and **Markdown (.md)** documents.\n"
+            "- **Exact Page Citations**: Inspect matching excerpts, page numbers, and relevance scores right below every answer.\n"
+            "- **Conversation Tools**: Scope questions per document, ask follow-ups, listen with **Read Aloud**, branch chats, and export threads as **PDF** or **Markdown**."
+        )
+
+    if re.search(r"\b(who made|who created|who built|who developed|who designed|creator|owner|kisne)\b", q_clean):
+        return (
+            "I am **FindexFlow**, an AI document knowledge assistant built to provide private, citation-grounded answers strictly from your uploaded documents — helping you search, synthesize, and verify information with page-level accuracy."
+        )
+
+    return ASSISTANT_INTRO
 
 DEFAULT_MODEL = OLLAMA_MODEL_NAME
 DEFAULT_BASE_URL = OLLAMA_BASE_URL
@@ -514,6 +564,9 @@ def generate_answer(
     if not question:
         return "Please enter a question."
 
+    if is_assistant_query(question):
+        return get_assistant_self_answer(question)
+
     if sources is None:
         sources = []
 
@@ -586,8 +639,6 @@ def generate_answer(
         prev_page = page if isinstance(page, int) else None
 
     if not context_parts:
-        if is_assistant_query(question):
-            return ASSISTANT_INTRO
         return NO_ANSWER
 
     context = "\n\n".join(context_parts)
@@ -744,6 +795,10 @@ def generate_answer_stream(
         yield "Please enter a question."
         return
 
+    if is_assistant_query(question):
+        yield get_assistant_self_answer(question)
+        return
+
     if sources is None:
         sources = []
 
@@ -791,9 +846,6 @@ def generate_answer_stream(
         prev_page = page if isinstance(page, int) else None
 
     if not context_parts:
-        if is_assistant_query(question):
-            yield ASSISTANT_INTRO
-            return
         yield NO_ANSWER
         return
 
