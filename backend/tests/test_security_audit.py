@@ -400,7 +400,64 @@ def run_audit():
                     backend_main._INDEX_JOBS.pop(test_job_id, None)
             print("11. Batch PG insert, cached embedder & upload job IDOR isolation: PASS")
 
-            print("\nALL 11 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
+            # 12. Strict email validation, password-change session revocation, rate limiting & security headers
+            try:
+                storage.create_user("not-an-email", "Password123!", "Bad")
+                raise AssertionError("Expected invalid email to be rejected!")
+            except ValueError:
+                pass
+
+            keep_tok, _ = storage.create_session(u1["id"], hours=24)
+            other_tok, _ = storage.create_session(u1["id"], hours=24)
+            assert storage.get_user_by_session(keep_tok) is not None
+            assert storage.get_user_by_session(other_tok) is not None
+            storage.update_user_password(u1["id"], "Password123!", "NewSecurePass123!", keep_token=keep_tok)
+            assert storage.get_user_by_session(keep_tok) is not None, "Active session should stay valid"
+            assert storage.get_user_by_session(other_tok) is None, "Other sessions must be revoked on password change"
+
+            backend_main.reset_rate_limiters()
+            spoof_req = Request({
+                "type": "http",
+                "method": "POST",
+                "path": "/api/auth/login",
+                "headers": [(b"x-forwarded-for", b"1.2.3.4, 198.51.100.5")],
+                "client": ("10.0.0.1", 12345),
+            })
+            assert backend_main._get_client_ip(spoof_req) == "198.51.100.5", "Must use rightmost proxy IP, not spoofable leftmost XFF"
+
+            for i in range(backend_main._FAILED_LOGIN_MAX * 2):
+                backend_main._record_login_failure(f"198.51.100.{i + 1}", u1["email"])
+            email_locked, _ = backend_main._is_login_locked("203.0.113.99", u1["email"])
+            assert email_locked, "Account should lock across distributed IPs on repeated failures"
+            backend_main._clear_login_failures("203.0.113.99", u1["email"])
+
+            for _ in range(backend_main._FAILED_LOGIN_MAX):
+                backend_main._record_login_failure("203.0.113.10", u1["email"])
+            locked, retry_sec = backend_main._is_login_locked("203.0.113.10", u1["email"])
+            assert locked and retry_sec >= 1, "Account should lock after repeated failed logins"
+            backend_main._clear_login_failures("203.0.113.10", u1["email"])
+            locked_after, _ = backend_main._is_login_locked("203.0.113.10", u1["email"])
+            assert not locked_after, "Successful login should clear failed login counter"
+            rl_req = Request({
+                "type": "http",
+                "method": "POST",
+                "path": "/api/auth/login",
+                "headers": [],
+                "client": ("203.0.113.10", 12345),
+            })
+            for _ in range(backend_main._AUTH_RATE_LIMIT_MAX):
+                resp_ok = _run_coro(protect_session_requests(rl_req, _ok_next))
+                assert resp_ok.status_code == 200
+                assert resp_ok.headers.get("x-content-type-options") == "nosniff"
+                assert resp_ok.headers.get("x-frame-options") == "DENY"
+                assert resp_ok.headers.get("cache-control") == "no-store"
+            resp_blocked = _run_coro(protect_session_requests(rl_req, _ok_next))
+            assert resp_blocked.status_code == 429, f"Expected 429 rate limit, got {resp_blocked.status_code}"
+            assert "retry-after" in resp_blocked.headers
+            backend_main.reset_rate_limiters()
+            print("12. Strict email, password-change session revocation, rate limit & headers: PASS")
+
+            print("\nALL 12 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
         finally:
             storage.invalidate_user_cache()
             storage.DATA_DIR = orig_data_dir

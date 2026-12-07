@@ -248,11 +248,19 @@ async def lifespan(_: FastAPI):
     yield
 
 
+_ENABLE_API_DOCS = (
+    os.getenv("ENABLE_API_DOCS", "").strip().lower() in {"1", "true", "yes"}
+    or not any(bool(os.getenv(var, "").strip()) for var in ("RENDER", "RENDER_SERVICE_ID", "RENDER_INSTANCE_ID"))
+)
+
 app = FastAPI(
     title="FindexFlow API",
     description="FindexFlow - Private, Grounded AI Document Intelligence & Knowledge Workspace API.",
     version="0.3.0",
     lifespan=lifespan,
+    docs_url="/docs" if _ENABLE_API_DOCS else None,
+    redoc_url="/redoc" if _ENABLE_API_DOCS else None,
+    openapi_url="/openapi.json" if _ENABLE_API_DOCS else None,
 )
 
 
@@ -261,13 +269,109 @@ app.add_middleware(
     allow_origins=sorted(ALLOWED_ORIGINS),
     allow_origin_regex=VERCEL_PREVIEW_ORIGIN_REGEX,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Password-Reset-Secret"],
 )
 
 
-# Reject unsafe cross-origin requests when using an
-# authenticated browser session.
+_RATE_LIMIT_LOCK = threading.Lock()
+_RATE_BUCKETS: dict[str, list[float]] = {}
+_FAILED_LOGIN_BUCKETS: dict[str, list[float]] = {}
+
+_AUTH_RATE_LIMIT_MAX = 20
+_AUTH_RATE_LIMIT_WINDOW = 60.0
+_FAILED_LOGIN_MAX = 8
+_FAILED_LOGIN_WINDOW = 300.0
+_HEAVY_RATE_LIMIT_MAX = 30
+_HEAVY_RATE_LIMIT_WINDOW = 60.0
+
+
+def reset_rate_limiters() -> None:
+    """Clear in-memory rate-limit and failed-login tracking buckets (used by tests)."""
+    with _RATE_LIMIT_LOCK:
+        _RATE_BUCKETS.clear()
+        _FAILED_LOGIN_BUCKETS.clear()
+
+
+def _get_client_ip(request: Request) -> str:
+    # Prefer proxy-verified single-value headers or rightmost X-Forwarded-For hop to resist client header spoofing.
+    for hdr in ("cf-connecting-ip", "true-client-ip", "x-real-ip"):
+        val = request.headers.get(hdr, "").strip()
+        if val:
+            return val
+    forwarded = request.headers.get("x-forwarded-for", "").strip()
+    if forwarded:
+        last_ip = forwarded.split(",")[-1].strip()
+        if last_ip:
+            return last_ip
+    return request.client.host if request.client and request.client.host else "unknown"
+
+
+def _consume_rate_bucket(
+    buckets: dict[str, list[float]],
+    key: str,
+    limit: int,
+    window_seconds: float,
+) -> tuple[bool, int]:
+    now = time.monotonic()
+    cutoff = now - window_seconds
+    with _RATE_LIMIT_LOCK:
+        hits = [ts for ts in buckets.get(key, []) if ts > cutoff]
+        if len(hits) >= limit:
+            buckets[key] = hits
+            retry_after = max(1, int(window_seconds - (now - hits[0])) + 1)
+            return False, retry_after
+        hits.append(now)
+        buckets[key] = hits
+        if len(buckets) > 2048:
+            stale = [k for k, v in buckets.items() if not v or v[-1] <= cutoff]
+            for k in stale:
+                buckets.pop(k, None)
+        return True, 0
+
+
+def _is_login_locked(ip: str, email: str) -> tuple[bool, int]:
+    clean_email = (email or "").strip().lower()
+    ip_key = f"fail:{ip}:{clean_email}"
+    email_key = f"fail_email:{clean_email}"
+    now = time.monotonic()
+    cutoff = now - _FAILED_LOGIN_WINDOW
+    with _RATE_LIMIT_LOCK:
+        ip_hits = [ts for ts in _FAILED_LOGIN_BUCKETS.get(ip_key, []) if ts > cutoff]
+        email_hits = [ts for ts in _FAILED_LOGIN_BUCKETS.get(email_key, []) if ts > cutoff]
+        _FAILED_LOGIN_BUCKETS[ip_key] = ip_hits
+        _FAILED_LOGIN_BUCKETS[email_key] = email_hits
+        if len(ip_hits) >= _FAILED_LOGIN_MAX:
+            retry_after = max(1, int(_FAILED_LOGIN_WINDOW - (now - ip_hits[0])) + 1)
+            return True, retry_after
+        if clean_email and len(email_hits) >= (_FAILED_LOGIN_MAX * 2):
+            retry_after = max(1, int(_FAILED_LOGIN_WINDOW - (now - email_hits[0])) + 1)
+            return True, retry_after
+        return False, 0
+
+
+def _record_login_failure(ip: str, email: str) -> None:
+    clean_email = (email or "").strip().lower()
+    ip_key = f"fail:{ip}:{clean_email}"
+    email_key = f"fail_email:{clean_email}"
+    now = time.monotonic()
+    cutoff = now - _FAILED_LOGIN_WINDOW
+    with _RATE_LIMIT_LOCK:
+        for k in (ip_key, email_key) if clean_email else (ip_key,):
+            hits = [ts for ts in _FAILED_LOGIN_BUCKETS.get(k, []) if ts > cutoff]
+            hits.append(now)
+            _FAILED_LOGIN_BUCKETS[k] = hits
+
+
+def _clear_login_failures(ip: str, email: str) -> None:
+    clean_email = (email or "").strip().lower()
+    with _RATE_LIMIT_LOCK:
+        _FAILED_LOGIN_BUCKETS.pop(f"fail:{ip}:{clean_email}", None)
+        if clean_email:
+            _FAILED_LOGIN_BUCKETS.pop(f"fail_email:{clean_email}", None)
+
+
+# Reject unsafe cross-origin requests, enforce rate limits, and attach security headers.
 @app.middleware("http")
 async def protect_session_requests(request: Request, call_next):
     unsafe_methods = {"POST", "PUT", "PATCH", "DELETE"}
@@ -291,7 +395,54 @@ async def protect_session_requests(request: Request, call_next):
                 media_type="application/json",
             )
 
-    return await call_next(request)
+    path = request.url.path
+    if request.method in unsafe_methods:
+        client_ip = _get_client_ip(request)
+        if path in {
+            "/api/auth/login",
+            "/api/auth/register",
+            "/api/auth/reset-password",
+            "/api/auth/change-password",
+        }:
+            allowed, retry_after = _consume_rate_bucket(
+                _RATE_BUCKETS,
+                f"auth:{client_ip}:{path}",
+                _AUTH_RATE_LIMIT_MAX,
+                _AUTH_RATE_LIMIT_WINDOW,
+            )
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Too many authentication attempts. Please wait and try again."},
+                    headers={"Retry-After": str(retry_after)},
+                )
+        elif path in {"/api/chat", "/api/chat/stream", "/api/documents/upload"}:
+            allowed, retry_after = _consume_rate_bucket(
+                _RATE_BUCKETS,
+                f"heavy:{client_ip}:{path}",
+                _HEAVY_RATE_LIMIT_MAX,
+                _HEAVY_RATE_LIMIT_WINDOW,
+            )
+            if not allowed:
+                return JSONResponse(
+                    status_code=429,
+                    content={"detail": "Rate limit exceeded. Please slow down and try again shortly."},
+                    headers={"Retry-After": str(retry_after)},
+                )
+
+    response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "no-referrer")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+    if COOKIE_SECURE:
+        response.headers.setdefault(
+            "Strict-Transport-Security",
+            "max-age=31536000; includeSubDomains",
+        )
+    if path.startswith("/api/auth"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    return response
 
 
 # ============================================================
@@ -433,9 +584,18 @@ async def register(
 @app.post("/api/auth/login")
 async def login(
     request: LoginRequest,
+    http_request: Request,
     response: Response,
 ) -> dict[str, Any]:
     """Authenticate credentials and issue a session cookie."""
+    client_ip = _get_client_ip(http_request)
+    locked, retry_after = _is_login_locked(client_ip, request.email)
+    if locked:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Please wait a few minutes before retrying.",
+            headers={"Retry-After": str(retry_after)},
+        )
 
     user = await run_in_threadpool(
         authenticate_user,
@@ -444,10 +604,13 @@ async def login(
     )
 
     if not user:
+        _record_login_failure(client_ip, request.email)
         raise HTTPException(
             status_code=401,
             detail="Invalid email or password.",
         )
+
+    _clear_login_failures(client_ip, request.email)
 
     try:
         token, _ = await run_in_threadpool(
@@ -516,15 +679,19 @@ async def current_user(
 @app.post("/api/auth/change-password")
 async def change_password(
     request: ChangePasswordRequest,
+    http_request: Request,
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
-    """Change user password after verifying current credentials."""
+    """Change user password after verifying current credentials and revoke other sessions."""
+    bearer_token, cookie_token = _extract_auth_tokens(http_request)
+    active_token = bearer_token or cookie_token
     try:
         await run_in_threadpool(
             update_user_password,
             user["id"],
             request.current_password,
             request.new_password,
+            keep_token=active_token,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -843,9 +1010,10 @@ async def upload_document(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> Any:
 
-    filename = Path(
+    raw_name = Path(
         (file.filename or "upload.pdf").replace("\\", "/")
     ).name
+    filename = re.sub(r"[\x00-\x1f\x7f]+", "", raw_name)[:180] or "upload.pdf"
 
     ext = Path(filename).suffix.lower()
     allowed_extensions = {".pdf", ".docx", ".txt", ".md", ".markdown"}
@@ -896,6 +1064,16 @@ async def upload_document(
         now = time.time()
         with _INDEX_JOBS_LOCK:
             _prune_expired_jobs(now)
+            active_for_user = sum(
+                1
+                for j in _INDEX_JOBS.values()
+                if j.get("user_id") == user["id"] and j.get("status") == "processing"
+            )
+            if active_for_user >= 4:
+                raise HTTPException(
+                    status_code=429,
+                    detail="Too many concurrent uploads in progress. Please wait for current files to finish.",
+                )
             _INDEX_JOBS[job_id] = {
                 "job_id": job_id,
                 "user_id": user["id"],
@@ -1500,7 +1678,7 @@ async def chat(
 
         raise HTTPException(
             status_code=503,
-            detail=str(exc),
+            detail="AI answer generation is temporarily unavailable. Please try again.",
         ) from exc
 
     except Exception as exc:
@@ -1753,9 +1931,9 @@ async def chat_stream(
 
             yield f"data: {json.dumps({'type': 'done', 'full_text': full_answer, 'sources': effective_sources})}\n\n"
 
-        except Exception as exc:
+        except Exception:
             logger.exception("Error during answer streaming generation")
-            yield f"data: {json.dumps({'type': 'error', 'error': str(exc)})}\n\n"
+            yield f"data: {json.dumps({'type': 'error', 'error': 'Failed to generate answer. Please try again.'})}\n\n"
 
     return StreamingResponse(
         event_generator(),

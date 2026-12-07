@@ -73,6 +73,13 @@ def invalidate_user_cache(user_id: str | None = None) -> None:
         _CHUNKS_CACHE.clear()
 
 
+_EMAIL_PATTERN = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
+
+
+def _is_valid_email(email: str) -> bool:
+    return bool(email and len(email) <= 254 and _EMAIL_PATTERN.match(email))
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
@@ -701,7 +708,7 @@ def create_user(
     email = email.strip().lower()
     display_name = " ".join(display_name.split())
 
-    if not email or "@" not in email:
+    if not _is_valid_email(email):
         raise ValueError("A valid email address is required.")
 
     if len(password) < 8:
@@ -908,8 +915,9 @@ def update_user_password(
     user_id: str,
     current_password: str,
     new_password: str,
+    keep_token: str | None = None,
 ) -> None:
-    """Verify current password and update to new password hash."""
+    """Verify current password, update hash, and revoke other active sessions."""
     if not user_id:
         raise ValueError("User ID required.")
 
@@ -921,6 +929,8 @@ def update_user_password(
 
     if len(new_password) > 128:
         raise ValueError("Password exceeds maximum allowed length.")
+
+    keep_hash = _hash_token(keep_token) if keep_token else None
 
     with connection() as conn:
         row = conn.execute(
@@ -947,6 +957,16 @@ def update_user_password(
             "UPDATE users SET password_hash = ? WHERE id = ?",
             (new_hash, user_id),
         )
+        if keep_hash:
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
+                (user_id, keep_hash),
+            )
+        else:
+            conn.execute(
+                "DELETE FROM sessions WHERE user_id = ?",
+                (user_id,),
+            )
 
 
 def reset_user_password(
@@ -955,7 +975,7 @@ def reset_user_password(
 ) -> None:
     """Reset user password using registered email address."""
     clean_email = (email or "").strip().lower()
-    if not clean_email or "@" not in clean_email:
+    if not _is_valid_email(clean_email):
         raise ValueError("Valid email address required.")
 
     if len(new_password) < 8:
@@ -1029,16 +1049,34 @@ def clear_all_conversations(user_id: str) -> int:
 
 
 def clear_all_documents(user_id: str) -> int:
-    """Delete all documents and their associated chunks for a user."""
+    """Delete all documents, their chunks, and any S3 object backups for a user."""
     if not user_id:
         return 0
     invalidate_user_cache(user_id)
+    storage_keys: list[str] = []
     with connection() as conn:
+        doc_cols = _columns(conn, "documents") if not DATABASE_URL else {"storage_key"}
+        if "storage_key" in doc_cols:
+            rows = conn.execute(
+                "SELECT storage_key FROM documents WHERE user_id = ? AND storage_key IS NOT NULL",
+                (user_id,),
+            ).fetchall()
+            storage_keys = [row["storage_key"] for row in rows if row.get("storage_key")]
         cursor = conn.execute(
             "DELETE FROM documents WHERE user_id = ?",
             (user_id,),
         )
-        return cursor.rowcount
+        deleted_count = cursor.rowcount
+
+    if storage_keys:
+        try:
+            from .object_storage import delete_file_from_storage
+            for key in storage_keys:
+                delete_file_from_storage(key)
+        except Exception as exc:
+            logger.warning("Could not delete one or more objects from storage: %s", exc)
+
+    return deleted_count
 
 
 # ============================================================

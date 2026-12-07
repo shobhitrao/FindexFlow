@@ -81,7 +81,7 @@ def _word_hash_terms(word: str, dim: int) -> tuple[tuple[int, float], ...]:
     weight = 0.15 if is_stop else 2.5
     acc: dict[int, float] = {}
 
-    h = hashlib.md5(word.encode("utf-8")).digest()
+    h = hashlib.md5(word.encode("utf-8"), usedforsecurity=False).digest()
     idx = int.from_bytes(h[:4], "little") % dim
     sign = 1.0 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.0
     acc[idx] = acc.get(idx, 0.0) + sign * weight
@@ -90,7 +90,7 @@ def _word_hash_terms(word: str, dim: int) -> tuple[tuple[int, float], ...]:
         for n in (3, 4):
             for i in range(len(word) - n + 1):
                 sub = word[i : i + n]
-                hs = hashlib.md5(sub.encode("utf-8")).digest()
+                hs = hashlib.md5(sub.encode("utf-8"), usedforsecurity=False).digest()
                 s_idx = int.from_bytes(hs[:4], "little") % dim
                 s_sign = 1.0 if (int.from_bytes(hs[4:8], "little") % 2 == 0) else -1.0
                 acc[s_idx] = acc.get(s_idx, 0.0) + s_sign * 0.4
@@ -101,7 +101,7 @@ def _word_hash_terms(word: str, dim: int) -> tuple[tuple[int, float], ...]:
 @lru_cache(maxsize=32768)
 def _bigram_hash_term(bigram: str, dim: int) -> tuple[int, float]:
     """Compute and cache hash-projection slot and signed weight for one bigram."""
-    h = hashlib.md5(bigram.encode("utf-8")).digest()
+    h = hashlib.md5(bigram.encode("utf-8"), usedforsecurity=False).digest()
     idx = int.from_bytes(h[:4], "little") % dim
     sign = 1.8 if (int.from_bytes(h[4:8], "little") % 2 == 0) else -1.8
     return idx, sign

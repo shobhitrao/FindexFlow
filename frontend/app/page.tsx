@@ -1868,6 +1868,7 @@ export default function HomePage() {
           console.warn("Iframe print invocation failed, falling back to popup", err);
           const win = window.open("", "_blank");
           if (win) {
+            win.opener = null;
             win.document.write(htmlContent);
             win.document.title = `findexflow-${sanitizedTitle}`;
             win.document.close();
@@ -1886,6 +1887,7 @@ export default function HomePage() {
       console.error("PDF generation failed, falling back to window", err);
       const win = window.open("", "_blank");
       if (win) {
+        win.opener = null;
         win.document.write(htmlContent);
         win.document.title = `findexflow-${sanitizedTitle}`;
         win.document.close();
