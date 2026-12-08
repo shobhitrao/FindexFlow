@@ -163,6 +163,13 @@ export default function LoginPage() {
         if (data.token) {
           localStorage.setItem("findexflow_token", data.token);
         }
+        if (data.user) {
+          try {
+            localStorage.setItem("findexflow_user_cache", JSON.stringify(data.user));
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
         if (rememberMe && email) {
           localStorage.setItem("findexflow_remember_email", email.trim());
         } else {

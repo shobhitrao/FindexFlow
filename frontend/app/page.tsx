@@ -1298,6 +1298,7 @@ function generateChatPdfHtml({
 export default function HomePage() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [slowAuthLoad, setSlowAuthLoad] = useState(false);
   const [authError, setAuthError] = useState("");
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
@@ -1620,6 +1621,7 @@ export default function HomePage() {
   const redirectToLogin = useCallback(() => {
     if (typeof window !== "undefined") {
       localStorage.removeItem("findexflow_token");
+      localStorage.removeItem("findexflow_user_cache");
     }
     window.location.replace("/login");
   }, []);
@@ -1977,16 +1979,46 @@ export default function HomePage() {
     }
   }, [redirectToLogin]);
 
-  // VERIFY SESSION
+  // VERIFY SESSION (optimistic cached hydration + parallel startup requests)
   useEffect(() => {
     let active = true;
+    let hasOptimisticUser = false;
+
+    if (typeof window !== "undefined") {
+      const savedTheme = localStorage.getItem("findexflow_theme");
+      if (savedTheme === "dark" || savedTheme === "light") {
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      }
+      const token = localStorage.getItem("findexflow_token");
+      const rawCachedUser = localStorage.getItem("findexflow_user_cache");
+      if (token && rawCachedUser) {
+        try {
+          const parsed = JSON.parse(rawCachedUser) as User;
+          if (parsed && parsed.id && parsed.email) {
+            hasOptimisticUser = true;
+            setUser(parsed);
+            setAuthChecking(false);
+          }
+        } catch {
+          localStorage.removeItem("findexflow_user_cache");
+        }
+      }
+    }
+
+    const slowTimer = window.setTimeout(() => {
+      if (active) setSlowAuthLoad(true);
+    }, 2400);
 
     async function verifySession() {
       try {
-        const response = await authFetch(API + "/api/auth/me", {
+        const authPromise = authFetch(API + "/api/auth/me", {
           method: "GET",
           cache: "no-store",
         });
+
+        // Start data fetches in parallel so warm loads finish in 1 roundtrip instead of 2
+        const dataPromise = Promise.all([refresh(), loadConversations()]);
+        const response = await authPromise;
 
         if (!active) return;
         if (response.status === 401) {
@@ -2000,18 +2032,33 @@ export default function HomePage() {
           return;
         }
 
-        setUser(data.user as User);
+        const verifiedUser = data.user as User;
+        setUser(verifiedUser);
+        if (typeof window !== "undefined") {
+          try {
+            localStorage.setItem("findexflow_user_cache", JSON.stringify(verifiedUser));
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
         setAuthChecking(false);
-        await Promise.all([refresh(), loadConversations()]);
+        await dataPromise;
       } catch {
         if (!active) return;
-        setAuthError("Unable to connect to backend server. Please check your connection and reload the page.");
-        setAuthChecking(false);
+        if (!hasOptimisticUser) {
+          setAuthError("Unable to connect to backend server. Please check your connection and reload the page.");
+          setAuthChecking(false);
+        }
+      } finally {
+        window.clearTimeout(slowTimer);
       }
     }
 
     void verifySession();
-    return () => { active = false; };
+    return () => {
+      active = false;
+      window.clearTimeout(slowTimer);
+    };
   }, [redirectToLogin, refresh]);
 
   // LOGOUT
@@ -2022,12 +2069,14 @@ export default function HomePage() {
       });
       if (typeof window !== "undefined") {
         localStorage.removeItem("findexflow_token");
+        localStorage.removeItem("findexflow_user_cache");
       }
       setUser(null);
       window.location.replace("/login");
     } catch (e) {
       if (typeof window !== "undefined") {
         localStorage.removeItem("findexflow_token");
+        localStorage.removeItem("findexflow_user_cache");
       }
       setError(e instanceof Error ? e.message : "Failed to sign out.");
     }
@@ -2406,7 +2455,17 @@ export default function HomePage() {
         throw new Error(data.detail || "Failed to update profile.");
       }
 
-      setUser((prev) => (prev ? { ...prev, display_name: trimmed } : null));
+      setUser((prev) => {
+        const nextUser = prev ? { ...prev, display_name: trimmed } : null;
+        if (nextUser && typeof window !== "undefined") {
+          try {
+            localStorage.setItem("findexflow_user_cache", JSON.stringify(nextUser));
+          } catch {
+            // Ignore storage quota errors
+          }
+        }
+        return nextUser;
+      });
       setProfileSuccess("✓ Profile successfully updated!");
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : "Failed to update profile.");
@@ -2679,13 +2738,27 @@ export default function HomePage() {
   // AUTH LOADING STATE
   if (authChecking) {
     return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", background: "var(--bg-page)" }}>
-        <div style={{ textAlign: "center" }}>
-          <div style={{ width: 52, height: 52, borderRadius: 14, background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", marginBottom: 12, boxShadow: "0 4px 14px rgba(0, 0, 0, 0.12)", border: "1.5px solid rgba(13, 33, 55, 0.12)", padding: 6 }}>
-            <img src="/logo.png" alt="FindexFlow" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
+      <div className="splash-screen">
+        <div className="splash-stage">
+          <div className="splash-logo-stage" aria-hidden="true">
+            <div className="splash-glow" />
+            <div className="splash-ring" />
+            <div className="splash-logo-card">
+              <img src="/logo.png" alt="FindexFlow" />
+            </div>
           </div>
-          <h2 style={{ fontSize: 16, fontWeight: 800, color: "var(--navy-dark)" }}>FindexFlow</h2>
-          <p style={{ color: "var(--text-muted)", fontSize: 13, marginTop: 4 }}>Checking session...</p>
+          <h2 className="splash-brand">FindexFlow</h2>
+          <div className="splash-progress-track" aria-hidden="true">
+            <div className="splash-progress-bar" />
+          </div>
+          <p className="splash-status">
+            {slowAuthLoad ? "Waking up workspace server" : "Checking session"}
+            <span className="splash-dots" aria-hidden="true">
+              <span>.</span>
+              <span>.</span>
+              <span>.</span>
+            </span>
+          </p>
         </div>
       </div>
     );

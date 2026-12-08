@@ -33,7 +33,10 @@ import time
 
 _DOCS_CACHE: dict[str, tuple[float, list[dict]]] = {}
 _CHUNKS_CACHE: dict[tuple[str, str | None], tuple[float, list[dict]]] = {}
+_SESSION_CACHE: dict[str, tuple[float, str, dict]] = {}
+_SESSION_CACHE_LOCK = threading.Lock()
 CACHE_TTL_SECONDS = 300.0
+SESSION_CACHE_TTL_SECONDS = 30.0
 
 
 def is_ephemeral_cloud_runtime() -> bool:
@@ -62,15 +65,32 @@ def get_storage_status() -> dict[str, object]:
 
 
 def invalidate_user_cache(user_id: str | None = None) -> None:
-    """Invalidate in-memory document and chunk cache for a user or all users."""
+    """Invalidate in-memory document, chunk, and session cache for a user or all users."""
     if user_id:
         _DOCS_CACHE.pop(user_id, None)
         to_del = [k for k in _CHUNKS_CACHE if k[0] == user_id]
         for k in to_del:
             _CHUNKS_CACHE.pop(k, None)
+        with _SESSION_CACHE_LOCK:
+            sess_del = [th for th, (_, _, u) in _SESSION_CACHE.items() if u.get("id") == user_id]
+            for th in sess_del:
+                _SESSION_CACHE.pop(th, None)
     else:
         _DOCS_CACHE.clear()
         _CHUNKS_CACHE.clear()
+        with _SESSION_CACHE_LOCK:
+            _SESSION_CACHE.clear()
+
+
+def _invalidate_session_cache_for_user(user_id: str, keep_hash: str | None = None) -> None:
+    with _SESSION_CACHE_LOCK:
+        to_del = [
+            th
+            for th, (_, _, u) in _SESSION_CACHE.items()
+            if u.get("id") == user_id and (keep_hash is None or th != keep_hash)
+        ]
+        for th in to_del:
+            _SESSION_CACHE.pop(th, None)
 
 
 _EMAIL_PATTERN = re.compile(r"^[^@\s\x00-\x1f]+@[^@\s\x00-\x1f]+\.[^@\s\x00-\x1f]+$")
@@ -859,11 +879,21 @@ def create_session(
 
 
 def get_user_by_session(token: str) -> dict | None:
-    """Resolve an active session to its user."""
+    """Resolve an active session to its user (with short TTL cache invalidated on revocation)."""
     if not token:
         return None
 
+    token_hash = _hash_token(token)
     now = _now()
+    mono_now = time.monotonic()
+
+    with _SESSION_CACHE_LOCK:
+        cached = _SESSION_CACHE.get(token_hash)
+        if cached:
+            cached_at, expires_at, cached_user = cached
+            if (mono_now - cached_at) < SESSION_CACHE_TTL_SECONDS and expires_at > now:
+                return dict(cached_user)
+            _SESSION_CACHE.pop(token_hash, None)
 
     with connection() as conn:
         row = conn.execute(
@@ -872,13 +902,14 @@ def get_user_by_session(token: str) -> dict | None:
                 u.id,
                 u.email,
                 u.display_name,
-                u.created_at
+                u.created_at,
+                s.expires_at AS session_expires_at
             FROM sessions AS s
             JOIN users AS u ON u.id = s.user_id
             WHERE s.token_hash = ?
               AND s.expires_at > ?
             """,
-            (_hash_token(token), now),
+            (token_hash, now),
         ).fetchone()
 
         if not row:
@@ -886,8 +917,21 @@ def get_user_by_session(token: str) -> dict | None:
                 "DELETE FROM sessions WHERE expires_at <= ?",
                 (now,),
             )
+            return None
 
-    return dict(row) if row else None
+    expires_at = str(row["session_expires_at"])
+    user_data = {
+        "id": row["id"],
+        "email": row["email"],
+        "display_name": row["display_name"],
+        "created_at": row["created_at"],
+    }
+    with _SESSION_CACHE_LOCK:
+        if len(_SESSION_CACHE) > 2048:
+            _SESSION_CACHE.clear()
+        _SESSION_CACHE[token_hash] = (mono_now, expires_at, dict(user_data))
+
+    return dict(user_data)
 
 
 def delete_session(token: str) -> None:
@@ -895,15 +939,20 @@ def delete_session(token: str) -> None:
     if not token:
         return
 
+    token_hash = _hash_token(token)
+    with _SESSION_CACHE_LOCK:
+        _SESSION_CACHE.pop(token_hash, None)
+
     with connection() as conn:
         conn.execute(
             "DELETE FROM sessions WHERE token_hash = ?",
-            (_hash_token(token),),
+            (token_hash,),
         )
 
 
 def delete_user_sessions(user_id: str) -> None:
     """Revoke every session belonging to a user."""
+    _invalidate_session_cache_for_user(user_id)
     with connection() as conn:
         conn.execute(
             "DELETE FROM sessions WHERE user_id = ?",
@@ -962,11 +1011,13 @@ def update_user_password(
                 "DELETE FROM sessions WHERE user_id = ? AND token_hash != ?",
                 (user_id, keep_hash),
             )
+            _invalidate_session_cache_for_user(user_id, keep_hash=keep_hash)
         else:
             conn.execute(
                 "DELETE FROM sessions WHERE user_id = ?",
                 (user_id,),
             )
+            _invalidate_session_cache_for_user(user_id)
 
 
 def reset_user_password(
@@ -1003,6 +1054,7 @@ def reset_user_password(
             "DELETE FROM sessions WHERE user_id = ?",
             (user_id,),
         )
+        _invalidate_session_cache_for_user(user_id)
 
 
 def update_user_profile(
@@ -1033,6 +1085,7 @@ def update_user_profile(
         if not row:
             raise ValueError("User account not found.")
 
+        _invalidate_session_cache_for_user(user_id)
         return dict(row)
 
 
