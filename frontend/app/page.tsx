@@ -1622,6 +1622,8 @@ export default function HomePage() {
     if (typeof window !== "undefined") {
       localStorage.removeItem("findexflow_token");
       localStorage.removeItem("findexflow_user_cache");
+      localStorage.removeItem("findexflow_docs_cache");
+      localStorage.removeItem("findexflow_convs_cache");
     }
     window.location.replace("/login");
   }, []);
@@ -1641,7 +1643,15 @@ export default function HomePage() {
       if (!response.ok) return;
 
       const data = await response.json();
-      setConversations(Array.isArray(data) ? data : data.conversations || []);
+      const convList = Array.isArray(data) ? data : data.conversations || [];
+      setConversations(convList);
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("findexflow_convs_cache", JSON.stringify(convList.slice(0, 25)));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
     } catch (err) {
       console.error("Conversation load error:", err);
     }
@@ -1964,6 +1974,13 @@ export default function HomePage() {
 
       const documents = (await docRes.json()) as Doc[];
       setDocs(documents);
+      if (typeof window !== "undefined") {
+        try {
+          localStorage.setItem("findexflow_docs_cache", JSON.stringify(documents));
+        } catch {
+          // Ignore storage quota errors
+        }
+      }
 
       const health = healthRes.ok ? await healthRes.json() : null;
       setOnline(true);
@@ -1975,11 +1992,11 @@ export default function HomePage() {
     } catch {
       setOnline(false);
       setOllama(false);
-      setError("Cannot connect to backend server. Please verify the FastAPI service is running.");
+      setError("Connecting to backend server... If this is a fresh wakeup, please wait a few seconds.");
     }
   }, [redirectToLogin]);
 
-  // VERIFY SESSION (optimistic cached hydration + parallel startup requests)
+  // VERIFY SESSION (instant hydration for returning sessions + parallel startup requests)
   useEffect(() => {
     let active = true;
     let hasOptimisticUser = false;
@@ -1989,19 +2006,47 @@ export default function HomePage() {
       if (savedTheme === "dark" || savedTheme === "light") {
         document.documentElement.setAttribute("data-theme", savedTheme);
       }
+
       const token = localStorage.getItem("findexflow_token");
       const rawCachedUser = localStorage.getItem("findexflow_user_cache");
-      if (token && rawCachedUser) {
-        try {
-          const parsed = JSON.parse(rawCachedUser) as User;
-          if (parsed && parsed.id && parsed.email) {
-            hasOptimisticUser = true;
-            setUser(parsed);
-            setAuthChecking(false);
+      const rawCachedDocs = localStorage.getItem("findexflow_docs_cache");
+      const rawCachedConvs = localStorage.getItem("findexflow_convs_cache");
+
+      if (token) {
+        let initialUser: User = {
+          id: "pending",
+          email: localStorage.getItem("findexflow_remember_email") || "",
+          display_name: "Workspace",
+        };
+        if (rawCachedUser) {
+          try {
+            const parsed = JSON.parse(rawCachedUser) as User;
+            if (parsed && parsed.id) {
+              initialUser = parsed;
+            }
+          } catch {
+            localStorage.removeItem("findexflow_user_cache");
           }
-        } catch {
-          localStorage.removeItem("findexflow_user_cache");
         }
+        if (rawCachedDocs) {
+          try {
+            const parsedDocs = JSON.parse(rawCachedDocs);
+            if (Array.isArray(parsedDocs)) setDocs(parsedDocs as Doc[]);
+          } catch {
+            localStorage.removeItem("findexflow_docs_cache");
+          }
+        }
+        if (rawCachedConvs) {
+          try {
+            const parsedConvs = JSON.parse(rawCachedConvs);
+            if (Array.isArray(parsedConvs)) setConversations(parsedConvs as Conversation[]);
+          } catch {
+            localStorage.removeItem("findexflow_convs_cache");
+          }
+        }
+        hasOptimisticUser = true;
+        setUser(initialUser);
+        setAuthChecking(false);
       }
     }
 
@@ -2070,6 +2115,8 @@ export default function HomePage() {
       if (typeof window !== "undefined") {
         localStorage.removeItem("findexflow_token");
         localStorage.removeItem("findexflow_user_cache");
+        localStorage.removeItem("findexflow_docs_cache");
+        localStorage.removeItem("findexflow_convs_cache");
       }
       setUser(null);
       window.location.replace("/login");
@@ -2077,6 +2124,8 @@ export default function HomePage() {
       if (typeof window !== "undefined") {
         localStorage.removeItem("findexflow_token");
         localStorage.removeItem("findexflow_user_cache");
+        localStorage.removeItem("findexflow_docs_cache");
+        localStorage.removeItem("findexflow_convs_cache");
       }
       setError(e instanceof Error ? e.message : "Failed to sign out.");
     }

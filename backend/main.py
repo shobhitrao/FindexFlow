@@ -70,7 +70,6 @@ from ragchat.config import (
     OLLAMA_BASE_URL,
     OLLAMA_MODEL_NAME,
 )
-from ragchat.embeddings import load_embedding_model
 from ragchat.generator import (
     check_ollama,
     generate_answer,
@@ -79,8 +78,21 @@ from ragchat.generator import (
     is_assistant_query,
     strip_trailing_references,
 )
-from ragchat.ingest import index_document
-from ragchat.retrieval import retrieve
+
+
+def _load_embedder(model_name: str):
+    from ragchat.embeddings import load_embedding_model
+    return load_embedding_model(model_name)
+
+
+def _index_doc(**kwargs):
+    from ragchat.ingest import index_document
+    return index_document(**kwargs)
+
+
+def _retrieve_docs(*args, **kwargs):
+    from ragchat.retrieval import retrieve
+    return retrieve(*args, **kwargs)
 from ragchat.storage import (
     add_message,
     authenticate_user,
@@ -967,8 +979,8 @@ def _run_index_job(
             job["updated_at"] = time.time()
 
     try:
-        embedding_model = load_embedding_model(EMBEDDING_MODEL_NAME)
-        result = index_document(
+        embedding_model = _load_embedder(EMBEDDING_MODEL_NAME)
+        result = _index_doc(
             filename=filename,
             file_bytes=file_bytes,
             model=embedding_model,
@@ -1113,12 +1125,12 @@ async def upload_document(
 
     try:
         embedding_model = await run_in_threadpool(
-            load_embedding_model,
+            _load_embedder,
             EMBEDDING_MODEL_NAME,
         )
 
         result = await run_in_threadpool(
-            index_document,
+            _index_doc,
             filename=filename,
             file_bytes=file_bytes,
             model=embedding_model,
@@ -1528,7 +1540,7 @@ async def chat(
         embedding_started = time.perf_counter()
 
         embedding_model = await run_in_threadpool(
-            load_embedding_model,
+            _load_embedder,
             EMBEDDING_MODEL_NAME,
         )
 
@@ -1546,7 +1558,7 @@ async def chat(
         retrieval_started = time.perf_counter()
 
         candidates = await run_in_threadpool(
-            retrieve,
+            _retrieve_docs,
             retrieval_query,
             model=embedding_model,
             top_k=request.top_k,
@@ -1574,7 +1586,7 @@ async def chat(
         if active_doc_ids and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
             logger.info("Filtered documents yielded low relevance. Falling back to library-wide search.")
             all_candidates = await run_in_threadpool(
-                retrieve,
+                _retrieve_docs,
                 retrieval_query,
                 model=embedding_model,
                 top_k=request.top_k,
@@ -1885,12 +1897,12 @@ async def chat_stream(
 
     # 4. Load embedding model and retrieve sources
     embedding_model = await run_in_threadpool(
-        load_embedding_model,
+        _load_embedder,
         EMBEDDING_MODEL_NAME,
     )
 
     candidates = await run_in_threadpool(
-        retrieve,
+        _retrieve_docs,
         retrieval_query,
         model=embedding_model,
         top_k=request.top_k,
@@ -1906,7 +1918,7 @@ async def chat_stream(
     if active_doc_ids and (not candidates or (top_bm25 < 1.5 and top_sem < 0.20)):
         logger.info("Filtered documents yielded low relevance. Falling back to library-wide search.")
         all_candidates = await run_in_threadpool(
-            retrieve,
+            _retrieve_docs,
             retrieval_query,
             model=embedding_model,
             top_k=request.top_k,

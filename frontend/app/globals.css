@@ -5815,8 +5815,8 @@ body::after {
 
 .splash-logo-stage {
   position: relative;
-  width: 78px;
-  height: 78px;
+  width: 82px;
+  height: 82px;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5825,34 +5825,34 @@ body::after {
 
 .splash-glow {
   position: absolute;
-  inset: -6px;
-  border-radius: 26px;
-  background: radial-gradient(circle, rgba(59, 130, 246, 0.22) 0%, rgba(59, 130, 246, 0) 70%);
+  inset: -4px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(59, 130, 246, 0.2) 0%, rgba(59, 130, 246, 0) 70%);
   animation: splashGlowPulse 2.2s ease-in-out infinite;
 }
 
 .splash-ring {
   position: absolute;
-  inset: 2px;
-  border-radius: 20px;
-  border: 2px solid transparent;
-  border-top-color: rgba(37, 99, 235, 0.55);
-  border-right-color: rgba(99, 102, 241, 0.35);
-  animation: splashOrbitSpin 1.3s cubic-bezier(0.5, 0.15, 0.45, 0.85) infinite;
+  inset: 0;
+  border-radius: 50%;
+  border: 2.5px solid rgba(37, 99, 235, 0.12);
+  border-top-color: #2563eb;
+  border-right-color: rgba(99, 102, 241, 0.55);
+  animation: splashOrbitSpin 0.95s linear infinite;
 }
 
 .splash-logo-card {
   position: relative;
-  width: 56px;
-  height: 56px;
-  border-radius: 15px;
+  width: 52px;
+  height: 52px;
+  border-radius: 14px;
   background: #ffffff;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   padding: 7px;
-  border: 1.5px solid rgba(13, 33, 55, 0.12);
-  box-shadow: 0 8px 22px rgba(12, 35, 64, 0.14);
+  border: 1px solid rgba(13, 33, 55, 0.1);
+  box-shadow: 0 6px 18px rgba(12, 35, 64, 0.12);
   animation: splashLogoFloat 2.4s ease-in-out infinite;
 }
 
