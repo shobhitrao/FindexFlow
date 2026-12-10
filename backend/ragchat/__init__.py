@@ -1,1 +1,1 @@
-﻿"""FindexFlow local-first AI knowledge engine."""
+"""FindexFlow local-first AI knowledge engine."""

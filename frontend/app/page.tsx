@@ -1308,7 +1308,6 @@ export default function HomePage() {
   const [scopeMenuOpen, setScopeMenuOpen] = useState(false);
   const selectedDocs = docs.filter((d) => selectedDocIds.includes(d.id));
   const selectedDoc = selectedDocs.length === 1 ? selectedDocs[0] : null;
-  const selectedDocId = selectedDocs.length === 1 ? selectedDocs[0].id : null;
   const activePreviewDoc = selectedDocs.length > 0 ? selectedDocs[0] : (docs.length > 0 ? docs[0] : null);
   const backgroundDoc = selectedDocs.length > 0
     ? docs.find((d) => !selectedDocIds.includes(d.id)) || null
@@ -1354,7 +1353,6 @@ export default function HomePage() {
   const [notice, setNotice] = useState("");
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [expandedSources, setExpandedSources] = useState<Record<number, boolean>>({});
-  const [selectedSourceCard, setSelectedSourceCard] = useState<Record<number, number | null>>({});
   const [copiedPassageId, setCopiedPassageId] = useState<string | null>(null);
   const [messageReactions, setMessageReactions] = useState<Record<number, "like" | "dislike" | null>>({});
 
@@ -1691,7 +1689,6 @@ export default function HomePage() {
 
   function resetChatUiState() {
     setExpandedSources({});
-    setSelectedSourceCard({});
     setMessageReactions({});
     setCopiedIndex(null);
     setCopiedPassageId(null);
@@ -2277,7 +2274,15 @@ export default function HomePage() {
         throw new Error(errData.detail || "Failed to delete document.");
       }
 
-      setDocs((current) => current.filter((item) => item.id !== doc.id));
+      setDocs((current) => {
+        const nextDocs = current.filter((item) => item.id !== doc.id);
+        try {
+          localStorage.setItem("findexflow_docs_cache", JSON.stringify(nextDocs));
+        } catch {
+          // Ignore storage quota errors
+        }
+        return nextDocs;
+      });
       setSelectedDocIds((current) => current.filter((id) => id !== doc.id));
       setNotice(`"${doc.filename}" removed from library.`);
     } catch (e) {
@@ -2302,14 +2307,6 @@ export default function HomePage() {
     setExpandedSources((prev) => ({
       ...prev,
       [msgIdx]: !prev[msgIdx],
-    }));
-  }
-
-  function handleSelectSource(msgIdx: number, sIdx: number) {
-    setExpandedSources((prev) => ({ ...prev, [msgIdx]: true }));
-    setSelectedSourceCard((prev) => ({
-      ...prev,
-      [msgIdx]: prev[msgIdx] === sIdx ? null : sIdx,
     }));
   }
 
@@ -2552,6 +2549,11 @@ export default function HomePage() {
         throw new Error(errData.detail || "Failed to clear conversations.");
       }
       setConversations([]);
+      try {
+        localStorage.removeItem("findexflow_convs_cache");
+      } catch {
+        // Ignore storage errors
+      }
       setActiveConversationId(null);
       setMessages([]);
       resetChatUiState();
@@ -2578,6 +2580,11 @@ export default function HomePage() {
       }
       setDocs([]);
       setSelectedDocIds([]);
+      try {
+        localStorage.removeItem("findexflow_docs_cache");
+      } catch {
+        // Ignore storage errors
+      }
       setNotice("All documents have been removed from your library.");
       setSettingsOpen(false);
     } catch (err) {
@@ -3942,7 +3949,6 @@ export default function HomePage() {
 
                               <div className="sources-drawer-grid">
                                 {message.sources!.map((src, sIdx) => {
-                                  const isSelected = selectedSourceCard[index] === sIdx;
                                   const passageKey = `${index}-${sIdx}`;
                                   const isPassageCopied = copiedPassageId === passageKey;
                                   const matchPercent = Math.round((src.score || 0) * 100);
@@ -3950,7 +3956,7 @@ export default function HomePage() {
                                   return (
                                     <div
                                       key={sIdx}
-                                      className={`source-drawer-card ${isSelected ? "highlighted" : ""}`}
+                                      className="source-drawer-card"
                                       id={`source-card-${index}-${sIdx}`}
                                     >
                                       <div className="drawer-card-top">

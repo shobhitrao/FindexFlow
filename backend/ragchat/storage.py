@@ -19,7 +19,7 @@ import uuid
 
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from typing import Iterator, Sequence
+from typing import Sequence
 
 import numpy as np
 from pwdlib import PasswordHash
