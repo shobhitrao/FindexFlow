@@ -5151,7 +5151,9 @@ export default function HomePage() {
                   <div className="settings-card settings-card-guarantee">
                     <div className="settings-card-title settings-card-guarantee-title">Privacy & Confidentiality Guarantee</div>
                     <p className="settings-card-guarantee-desc">
-                      FindexFlow operates under a strict zero cloud leakage policy. Your documents, text embeddings, and chat queries are processed entirely on your local machine. No data is ever transmitted to external servers.
+                      {cloudProvider
+                        ? "Your documents, text chunks, and conversations are strictly isolated to your authenticated account. Only the retrieved query context is sent to your configured inference provider, and data is never shared across users."
+                        : "Your documents, embeddings, and chat queries are processed inside your local environment and strictly isolated to your authenticated account."}
                     </p>
                   </div>
                 </div>

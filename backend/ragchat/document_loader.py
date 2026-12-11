@@ -8,6 +8,7 @@ Unified document pagination and text extraction for FindexFlow.
 from __future__ import annotations
 
 import io
+import zipfile
 from pathlib import Path
 from typing import Callable, Sequence
 
@@ -48,10 +49,34 @@ def _paginate_blocks(blocks: Sequence[str], target_page_chars: int = 2500) -> li
     return pages
 
 
+_MAX_DOCX_ENTRIES = 2000
+_MAX_DOCX_UNCOMPRESSED_BYTES = 100 * 1024 * 1024  # 100 MB
+
+
+def _validate_docx_archive(file_bytes: bytes) -> None:
+    """Guard against malformed or ZIP-bomb .docx archives before XML parsing."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(file_bytes)) as archive:
+            infos = archive.infolist()
+            if len(infos) > _MAX_DOCX_ENTRIES:
+                raise ValueError("Word file exceeds maximum internal archive entries.")
+            total_uncompressed = 0
+            for info in infos:
+                if info.flag_bits & 0x1:
+                    raise ValueError("Encrypted Word documents are not supported.")
+                total_uncompressed += max(0, info.file_size)
+                if total_uncompressed > _MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise ValueError("Word document uncompressed content exceeds safety limit.")
+    except zipfile.BadZipFile as exc:
+        raise ValueError("Failed to read Word file. The document is not a valid .docx archive.") from exc
+
+
 def extract_docx_pages(file_bytes: bytes) -> list[dict]:
     """Extract text from Word (.docx) files including paragraphs and tables."""
     if not file_bytes:
         raise ValueError("The Word document is empty.")
+
+    _validate_docx_archive(file_bytes)
 
     try:
         doc = docx.Document(io.BytesIO(file_bytes))

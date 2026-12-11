@@ -457,7 +457,35 @@ def run_audit():
             backend_main.reset_rate_limiters()
             print("12. Strict email, password-change session revocation, rate limit & headers: PASS")
 
-            print("\nALL 12 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
+            # ---------------------------------------------------------
+            # 13. DOCX ZIP-BOMB LIMIT & CHAT DOCUMENT_IDS CAP
+            # ---------------------------------------------------------
+            import io
+            import zipfile
+            from pydantic import ValidationError
+            from ragchat.document_loader import extract_docx_pages, _MAX_DOCX_UNCOMPRESSED_BYTES
+
+            bomb_buf = io.BytesIO()
+            with zipfile.ZipFile(bomb_buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+                zf.writestr("word/document.xml", b"A" * (_MAX_DOCX_UNCOMPRESSED_BYTES // 2 + 1024))
+                zf.writestr("word/extra.xml", b"B" * (_MAX_DOCX_UNCOMPRESSED_BYTES // 2 + 1024))
+            try:
+                extract_docx_pages(bomb_buf.getvalue())
+                raise AssertionError("DOCX exceeding uncompressed safety cap should fail")
+            except ValueError as exc:
+                assert "safety limit" in str(exc).lower()
+
+            try:
+                backend_main.ChatRequest(
+                    question="test",
+                    document_ids=[f"doc-{idx}" for idx in range(105)],
+                )
+                raise AssertionError("ChatRequest with >100 document_ids should be rejected")
+            except ValidationError:
+                pass
+            print("13. DOCX ZIP-bomb guard & ChatRequest document_ids cap: PASS")
+
+            print("\nALL 13 SECURITY & PERSISTENCE CHECKS PASSED SUCCESSFULLY!")
         finally:
             storage.invalidate_user_cache()
             storage.DATA_DIR = orig_data_dir

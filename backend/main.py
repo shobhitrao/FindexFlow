@@ -225,7 +225,7 @@ class ChatRequest(BaseModel):
     minimum_score: float = Field(default=0.20, ge=0.0, le=0.9)
     conversation_id: str | None = None
     document_id: str | None = None
-    document_ids: list[str] | None = None
+    document_ids: list[str] | None = Field(default=None, max_length=100)
 
 
 class SourceResponse(BaseModel):
@@ -1361,6 +1361,35 @@ async def remove_conversation(
 # RAG CHAT API
 # ============================================================
 
+async def _validate_selected_document_ids(
+    request: ChatRequest,
+    user_id: str,
+) -> list[str] | None:
+    """Normalize and verify ownership of requested document scope IDs."""
+    raw_ids = (
+        request.document_ids
+        if request.document_ids
+        else ([request.document_id] if request.document_id else [])
+    )
+    active_doc_ids = list(
+        dict.fromkeys(str(did).strip() for did in raw_ids if str(did).strip())
+    )
+    if not active_doc_ids:
+        return None
+    for did in active_doc_ids:
+        target_doc = await run_in_threadpool(
+            get_document,
+            did,
+            user_id=user_id,
+        )
+        if target_doc is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Selected document '{did}' not found.",
+            )
+    return active_doc_ids
+
+
 @app.post("/api/chat", response_model=ChatResponse)
 async def chat(
     request: ChatRequest,
@@ -1405,26 +1434,7 @@ async def chat(
                 detail="Conversation not found.",
             )
 
-    # Normalize specific document selection (single or multiple)
-    active_doc_ids: list[str] | None = None
-    if request.document_ids:
-        active_doc_ids = [str(did).strip() for did in request.document_ids if str(did).strip()]
-    elif request.document_id:
-        active_doc_ids = [request.document_id.strip()]
-
-    # Validate specific documents if requested
-    if active_doc_ids:
-        for did in active_doc_ids:
-            target_doc = await run_in_threadpool(
-                get_document,
-                did,
-                user_id=user_id,
-            )
-            if target_doc is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Selected document '{did}' not found.",
-                )
+    active_doc_ids = await _validate_selected_document_ids(request, user_id)
 
     # --------------------------------------------------------
     # Answer direct questions about FindexFlow / the assistant itself
@@ -1775,26 +1785,7 @@ async def chat_stream(
                 detail="Conversation not found.",
             )
 
-    # Normalize specific document selection (single or multiple)
-    active_doc_ids: list[str] | None = None
-    if request.document_ids:
-        active_doc_ids = [str(did).strip() for did in request.document_ids if str(did).strip()]
-    elif request.document_id:
-        active_doc_ids = [request.document_id.strip()]
-
-    # Validate specific documents if requested
-    if active_doc_ids:
-        for did in active_doc_ids:
-            target_doc = await run_in_threadpool(
-                get_document,
-                did,
-                user_id=user_id,
-            )
-            if target_doc is None:
-                raise HTTPException(
-                    status_code=404,
-                    detail=f"Selected document '{did}' not found.",
-                )
+    active_doc_ids = await _validate_selected_document_ids(request, user_id)
 
     # Handle direct questions about FindexFlow / the assistant itself cleanly (no unrelated doc retrieval)
     if is_assistant_query(question):
