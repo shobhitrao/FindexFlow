@@ -112,7 +112,7 @@ export default function LoginPage() {
           );
         }
 
-        setNotice("✓ Password successfully reset! Please sign in with your new password.");
+        setNotice("Password reset. Sign in with your new password.");
         setMode("login");
         setPassword("");
         setConfirmPassword("");
@@ -336,7 +336,7 @@ export default function LoginPage() {
 
         <h2 style={{ ...styles.heading, color: isDark ? "#f3f6fa" : "#0d2137" }}>
           {mode === "login"
-            ? "Welcome back"
+            ? "Sign in"
             : mode === "register"
             ? "Create your account"
             : "Reset your password"}
@@ -767,10 +767,10 @@ const styles: Record<string, React.CSSProperties> = {
     flexShrink: 0,
   },
   brand: {
-    fontSize: "26px",
-    fontWeight: "800",
+    fontSize: "24px",
+    fontWeight: "600",
     margin: "0",
-    letterSpacing: "-0.6px",
+    letterSpacing: "-0.02em",
   },
   subtitle: {
     fontSize: "13px",
@@ -785,18 +785,18 @@ const styles: Record<string, React.CSSProperties> = {
   },
   tab: {
     flex: 1,
-    padding: "11px",
+    padding: "10px",
     border: "none",
     borderRadius: "8px",
     background: "transparent",
     cursor: "pointer",
-    fontWeight: 600,
+    fontWeight: 500,
     fontSize: "13px",
-    transition: "all 0.15s ease",
+    transition: "background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1), color 0.16s cubic-bezier(0.22, 1, 0.36, 1)",
   },
   heading: {
     fontSize: "22px",
-    fontWeight: "700",
+    fontWeight: "600",
     margin: "0 0 7px",
   },
   description: {
@@ -831,16 +831,16 @@ const styles: Record<string, React.CSSProperties> = {
     fontSize: "13px",
   },
   submit: {
-    padding: "14px",
+    padding: "12px 16px",
     border: "none",
     borderRadius: "10px",
     color: "#ffffff",
     fontSize: "14px",
-    fontWeight: 700,
+    fontWeight: 500,
     cursor: "pointer",
-    marginTop: "3px",
-    boxShadow: "0 4px 12px rgba(12, 35, 64, 0.2)",
-    transition: "opacity 0.15s, transform 0.15s",
+    marginTop: "4px",
+    boxShadow: "0 2px 6px rgba(12, 35, 64, 0.14)",
+    transition: "opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1), transform 0.16s cubic-bezier(0.22, 1, 0.36, 1)",
   },
   footer: {
     textAlign: "center",

@@ -208,7 +208,7 @@ function renderInlineFormatting(text: string, sources?: Source[]) {
       }
       return (
         <span key={i} className="citation-pill" title={`Source citation: Page ${pageNum}`}>
-          <span className="citation-dot">⊙</span> Page {pageNum}
+          <span className="citation-dot" aria-hidden="true" /> Page {pageNum}
         </span>
       );
     }
@@ -222,7 +222,7 @@ function renderInlineFormatting(text: string, sources?: Source[]) {
       }
       return (
         <span key={i} className="citation-pill" title={`Source citation: Page ${pageNum}`}>
-          <span className="citation-dot">⊙</span> Page {pageNum}
+          <span className="citation-dot" aria-hidden="true" /> Page {pageNum}
         </span>
       );
     }
@@ -268,7 +268,7 @@ function CodeBlock({ code, language }: { code: string; language: string }) {
       <div className="code-block-header">
         <span className="code-lang-label">{language || "CODE"}</span>
         <button type="button" className="code-copy-btn" onClick={handleCopy}>
-          {copied ? "✓ Copied" : "Copy"}
+          {copied ? "Copied" : "Copy"}
         </button>
       </div>
       <pre className="code-block-pre">
@@ -430,7 +430,7 @@ function FormattedMessage({
               </svg>
             </div>
             <div className="not-found-card-text">
-              <span className="not-found-tag">DOCUMENT SEARCH NOTICE</span>
+              <span className="not-found-tag">Document search notice</span>
               <h4 className="not-found-main-title">I could not find the answer in the uploaded documents.</h4>
             </div>
           </div>
@@ -438,7 +438,7 @@ function FormattedMessage({
             The indexed pages in your uploaded documents do not contain passages directly matching this question.
           </p>
           <div className="not-found-tips">
-            <span className="not-found-tips-title">💡 Helpful Tips:</span>
+            <span className="not-found-tips-title">Tips</span>
             <ul className="not-found-tips-list">
               <li>Try searching with different keywords, synonyms, or specific topic names.</li>
               <li>Check if the relevant document is uploaded or if an active document scope filter is enabled.</li>
@@ -462,7 +462,10 @@ function FormattedMessage({
       elements.push(
         <div key={`doc-${i}`} className="answer-section-badge doc-badge">
           <span className="badge-pulse-dot doc-dot" />
-          <span className="badge-icon">📘</span>
+          <svg className="badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+            <polyline points="14 2 14 8 20 8" />
+          </svg>
           <span className="badge-title">Document-Based Answer</span>
           <span className="badge-sub-label">Grounded in uploaded document</span>
         </div>
@@ -479,7 +482,11 @@ function FormattedMessage({
       elements.push(
         <div key={`gk-${i}`} className="answer-section-badge gk-badge">
           <span className="badge-pulse-dot gk-dot" />
-          <span className="badge-icon">🌐</span>
+          <svg className="badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="2" y1="12" x2="22" y2="12" />
+            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+          </svg>
           <span className="badge-title">General Knowledge</span>
           <span className="badge-sub-label">Supplemental context</span>
         </div>
@@ -496,7 +503,11 @@ function FormattedMessage({
       elements.push(
         <div key={`supp-${i}`} className="answer-section-badge gk-badge">
           <span className="badge-pulse-dot gk-dot" />
-          <span className="badge-icon">💡</span>
+          <svg className="badge-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="10" />
+            <line x1="12" y1="16" x2="12" y2="12" />
+            <line x1="12" y1="8" x2="12.01" y2="8" />
+          </svg>
           <span className="badge-title">Supplementary Knowledge</span>
           <span className="badge-sub-label">Additional context</span>
         </div>
@@ -1402,8 +1413,18 @@ export default function HomePage() {
   // Desktop sidebar collapse, mobile drawer & workspace drag-and-drop upload state
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const dragCounterRef = useRef(0);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const mq = window.matchMedia("(max-width: 980px)");
+    const update = () => setIsMobileViewport(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   function toggleSidebar() {
     if (typeof window !== "undefined" && window.innerWidth <= 980) {
@@ -1837,7 +1858,7 @@ export default function HomePage() {
         .replace(/[^a-z0-9]+/g, "-")
         .replace(/^-+|-+$/g, "") || "chat";
 
-    setNotice("📄 Preparing PDF export... Select 'Save as PDF' in the print preview.");
+    setNotice("Preparing PDF export. Select Save as PDF in the print preview.");
 
     const htmlContent = generateChatPdfHtml({
       title,
@@ -2465,7 +2486,7 @@ export default function HomePage() {
         throw new Error(data.detail || "Failed to update password.");
       }
 
-      setPasswordSuccess("✓ Password successfully updated!");
+      setPasswordSuccess("Password updated.");
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
@@ -2512,7 +2533,7 @@ export default function HomePage() {
         }
         return nextUser;
       });
-      setProfileSuccess("✓ Profile successfully updated!");
+      setProfileSuccess("Profile updated.");
     } catch (err) {
       setProfileError(err instanceof Error ? err.message : "Failed to update profile.");
     } finally {
@@ -2827,7 +2848,7 @@ export default function HomePage() {
           <div style={{ width: 52, height: 52, borderRadius: 14, background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", margin: "0 auto 12px", boxShadow: "0 4px 14px rgba(0, 0, 0, 0.12)", border: "1.5px solid rgba(13, 33, 55, 0.12)", padding: 6 }}>
             <img src="/logo.png" alt="FindexFlow" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
           </div>
-          <h2 style={{ fontSize: 18, fontWeight: 800, color: "var(--navy-dark)" }}>FindexFlow</h2>
+          <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--navy-dark)" }}>FindexFlow</h2>
           <p style={{ color: "#dc2626", fontSize: 13, margin: "12px 0 16px", lineHeight: 1.5 }}>{authError || "Session expired."}</p>
           <button onClick={() => window.location.reload()} className="btn-primary" style={{ margin: "0 auto" }}>Try again</button>
         </div>
@@ -2909,7 +2930,7 @@ export default function HomePage() {
           </div>
           <div className="brand-text">
             <h1>FindexFlow</h1>
-            <span>DOCUMENT INTELLIGENCE</span>
+            <span>Document intelligence</span>
           </div>
           <button
             type="button"
@@ -3013,7 +3034,7 @@ export default function HomePage() {
 
         {/* RECENT CONVERSATIONS */}
         <div className="sidebar-section-title">
-          <span>RECENT CONVERSATIONS</span>
+          <span>Recent conversations</span>
           <button type="button" onClick={() => void startNewChat()}>
             See all →
           </button>
@@ -3059,24 +3080,32 @@ export default function HomePage() {
                   type="button"
                   className="conv-action-btn"
                   title="Rename chat"
+                  aria-label="Rename chat"
                   onClick={(e) => {
                     e.stopPropagation();
                     setEditingConvId(conv.id);
                     setEditingConvTitle(conv.title || "");
                   }}
                 >
-                  ✎
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 20h9" />
+                    <path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4L16.5 3.5z" />
+                  </svg>
                 </button>
                 <button
                   type="button"
                   className="conv-action-btn"
                   title="Delete chat"
+                  aria-label="Delete chat"
                   onClick={(e) => {
                     e.stopPropagation();
                     void removeConversation(conv.id);
                   }}
                 >
-                  ✕
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <line x1="18" y1="6" x2="6" y2="18" />
+                    <line x1="6" y1="6" x2="18" y2="18" />
+                  </svg>
                 </button>
               </div>
             </div>
@@ -3093,12 +3122,16 @@ export default function HomePage() {
         <div className="sidebar-bottom">
           {/* UPGRADE TO PRO CARD */}
           <div className="upgrade-card" onClick={() => setHowItWorksOpen(true)}>
-            <div className="upgrade-icon-wrap">👑</div>
-            <div className="upgrade-text">
-              <b>Upgrade to Pro</b>
-              <p>Get more documents & advanced features.</p>
+            <div className="upgrade-icon-wrap" aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z" />
+              </svg>
             </div>
-            <span className="upgrade-arrow">›</span>
+            <div className="upgrade-text">
+              <b>Workspace Guide</b>
+              <p>Indexing limits, formats & tips</p>
+            </div>
+            <span className="upgrade-arrow" aria-hidden="true">›</span>
           </div>
 
           {/* USER PROFILE ROW */}
@@ -3136,7 +3169,11 @@ export default function HomePage() {
                     openUserProfile();
                   }}
                 >
-                  👤 Profile & Account
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                  <span>Profile & Account</span>
                 </button>
                 <button
                   type="button"
@@ -3146,7 +3183,12 @@ export default function HomePage() {
                     void logout();
                   }}
                 >
-                  🚪 Logout
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                    <polyline points="16 17 21 12 16 7" />
+                    <line x1="21" y1="12" x2="9" y2="12" />
+                  </svg>
+                  <span>Log out</span>
                 </button>
               </div>
             )}
@@ -3165,8 +3207,16 @@ export default function HomePage() {
             className="nav-icon-btn sidebar-toggle-btn"
             onClick={toggleSidebar}
             aria-label="Toggle sidebar"
-            aria-expanded={!sidebarCollapsed}
-            title={sidebarCollapsed ? "Show sidebar" : "Hide sidebar"}
+            aria-expanded={isMobileViewport ? mobileMenuOpen : !sidebarCollapsed}
+            title={
+              isMobileViewport
+                ? mobileMenuOpen
+                  ? "Hide sidebar"
+                  : "Show sidebar"
+                : sidebarCollapsed
+                ? "Show sidebar"
+                : "Hide sidebar"
+            }
           >
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
               <line x1="3" y1="6" x2="21" y2="6" />
@@ -3186,10 +3236,12 @@ export default function HomePage() {
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <input
+              id="workspace-search"
+              name="workspace-search"
               ref={searchInputRef}
               type="text"
               className="search-input"
-              placeholder="Search docs or ask anything..."
+              placeholder="Search documents"
               value={question}
               onChange={(e) => setQuestion(e.target.value)}
               onKeyDown={(e) => {
@@ -3266,7 +3318,7 @@ export default function HomePage() {
               <section className="hero-banner">
                 <div className="hero-left">
                   <div className="hero-eyebrow">
-                    <span>✦</span> YOUR DOCUMENTS, IN CONVERSATION
+                    Your documents, in conversation
                   </div>
 
                   <h1 className="hero-title">
@@ -3275,8 +3327,7 @@ export default function HomePage() {
                   </h1>
 
                   <p className="hero-desc">
-                    Get instant, reliable answers with page references and build your
-                    personal knowledge library.
+                    Get grounded answers with page references and build your personal knowledge library.
                   </p>
 
                   <div className="hero-cta-group">
@@ -3306,45 +3357,64 @@ export default function HomePage() {
                     </button>
                   </div>
 
-                  {/* 4 FEATURE PILLS */}
+                  {/* 4 FEATURES ROW */}
                   <div className="hero-features-row">
                     <div className="feature-pill">
-                      <div className="feature-icon-circle feat-icon-1">📄</div>
-                      <span>Grounded in your Docs</span>
+                      <div className="feature-icon-circle feat-icon-1" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                          <polyline points="14 2 14 8 20 8" />
+                        </svg>
+                      </div>
+                      <span>Grounded in your docs</span>
                     </div>
 
                     <div className="feature-pill">
-                      <div className="feature-icon-circle feat-icon-2">🎯</div>
+                      <div className="feature-icon-circle feat-icon-2" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <circle cx="12" cy="12" r="10" />
+                          <circle cx="12" cy="12" r="4" />
+                        </svg>
+                      </div>
                       <span>Exact page references</span>
                     </div>
 
                     <div className="feature-pill">
-                      <div className="feature-icon-circle feat-icon-3">⚡</div>
+                      <div className="feature-icon-circle feat-icon-3" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                        </svg>
+                      </div>
                       <span>Fast, reliable answers</span>
                     </div>
 
                     <div className="feature-pill">
-                      <div className="feature-icon-circle feat-icon-4">🔒</div>
-                      <span>Your data stays private</span>
+                      <div className="feature-icon-circle feat-icon-4" aria-hidden="true">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                          <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                          <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                        </svg>
+                      </div>
+                      <span>Private workspace</span>
                     </div>
                   </div>
                 </div>
 
-                {/* HERO RIGHT - DYNAMIC 3D GRAPHIC CARD STACK */}
+                {/* HERO RIGHT - FOLIO PREVIEW STACK */}
                 <div className="hero-right">
                   <div className="doc-card-stack">
                     <div className="back-doc-sheet">
-                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 8 }}>
-                        <span className={"file-type-badge " + bgBadge.className}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6, marginBottom: 4 }}>
+                        <span className={"file-type-badge " + bgBadge.className} style={{ width: 24, height: 22, fontSize: 7 }}>
                           {bgBadge.label}
                         </span>
-                        <b style={{ fontSize: 11, color: "#0c2340", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 140 }}>
+                        <b style={{ fontSize: 11, color: "var(--navy-dark)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", maxWidth: 165 }}>
                           {backgroundDoc ? backgroundDoc.filename : "Sample_Research_Report.pdf"}
                         </b>
+                        <small style={{ fontSize: 10, color: "var(--text-muted)", marginLeft: "auto", whiteSpace: "nowrap" }}>
+                          {backgroundDoc ? `${backgroundDoc.page_count}p` : "24p"}
+                        </small>
                       </div>
-                      <small style={{ fontSize: 9.5, color: "#64748b" }}>
-                        {backgroundDoc ? `${backgroundDoc.page_count} page${backgroundDoc.page_count === 1 ? "" : "s"}` : "24 pages"}
-                      </small>
                     </div>
 
                     <div className="floating-chat-card">
@@ -3381,24 +3451,16 @@ export default function HomePage() {
 
                       <div style={{ marginBottom: 8 }}>
                         <span className="float-page-tag">
-                          <span>⊙</span> Page {sampleQA.page}
+                          <span className="citation-dot" aria-hidden="true" /> Page {sampleQA.page}
                         </span>
                       </div>
 
                       <div className="float-sources-footer">
-                        <span>Sources ⌄</span>
+                        <span>Sources</span>
                         {sampleQA.sources.map((s, idx) => (
                           <b key={idx}>{s}</b>
                         ))}
                       </div>
-                    </div>
-
-                    <div className="preview-annotation-badge">
-                      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <line x1="17" y1="17" x2="7" y2="7" />
-                        <polyline points="7 17 7 7 17 7" />
-                      </svg>
-                      <span>Answers with sources</span>
                     </div>
                   </div>
                 </div>
@@ -3640,7 +3702,10 @@ export default function HomePage() {
                             exportChatAsPDF();
                           }}
                         >
-                          <span className="export-item-icon">📄</span>
+                          <svg className="export-item-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                            <polyline points="14 2 14 8 20 8" />
+                          </svg>
                           <div>
                             <strong>Export as PDF (.pdf)</strong>
                             <small>Executive formatted transcript</small>
@@ -3654,7 +3719,10 @@ export default function HomePage() {
                             exportChatAsMarkdown();
                           }}
                         >
-                          <span className="export-item-icon">📝</span>
+                          <svg className="export-item-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20" />
+                            <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z" />
+                          </svg>
                           <div>
                             <strong>Export as Markdown (.md)</strong>
                             <small>Plain text document format</small>
@@ -3704,16 +3772,16 @@ export default function HomePage() {
                       <div className="bubble-sender-name">
                         <div className="sender-meta-group">
                           <span className="sender-name-text">FindexFlow</span>
-                          <span className="assistant-pill-tag">✦ AI Assistant</span>
+                          <span className="assistant-pill-tag">Assistant</span>
                           {!!message.sources?.length && !!message.content && !isAnswerNotFound(message.content) ? (
                             <span className="grounded-pill-tag" title="Verified against document citations">
-                              ✓ Grounded
+                              Grounded
                             </span>
                           ) : (
                             (message.content?.toLowerCase().includes("could not find the answer in the uploaded documents") ||
                              message.content?.toLowerCase().includes("not found in the uploaded documents")) && (
                               <span className="ungrounded-pill-tag" title="No matching document excerpt found">
-                                ⚠️ Not In Documents
+                                Not in documents
                               </span>
                             )
                           )}
@@ -3932,7 +4000,10 @@ export default function HomePage() {
                             <div className="sources-drawer">
                               <div className="sources-drawer-header">
                                 <div className="sources-drawer-title">
-                                  <span className="drawer-title-icon">📚</span>
+                                  <svg className="drawer-title-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z" />
+                                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z" />
+                                  </svg>
                                   <span>
                                     {totalPassages} passage{totalPassages > 1 ? "s" : ""} cited from {groupedPages.length} page{groupedPages.length > 1 ? "s" : ""}
                                   </span>
@@ -3943,7 +4014,7 @@ export default function HomePage() {
                                   onClick={() => toggleSources(index)}
                                   title="Collapse citations"
                                 >
-                                  Collapse ▴
+                                  Collapse
                                 </button>
                               </div>
 
@@ -3961,7 +4032,10 @@ export default function HomePage() {
                                     >
                                       <div className="drawer-card-top">
                                         <div className="drawer-card-file" title={src.filename}>
-                                          <span className="file-doc-icon">📄</span>
+                                          <svg className="file-doc-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
+                                            <polyline points="14 2 14 8 20 8" />
+                                          </svg>
                                           <span className="file-name-text">{src.filename}</span>
                                         </div>
 
@@ -3978,7 +4052,7 @@ export default function HomePage() {
                                             onClick={() => void copyPassage(src.text, passageKey)}
                                             title="Copy this excerpt"
                                           >
-                                            {isPassageCopied ? "✓ Copied" : "📋 Copy"}
+                                            {isPassageCopied ? "Copied" : "Copy"}
                                           </button>
                                         </div>
                                       </div>
@@ -4028,6 +4102,8 @@ export default function HomePage() {
             {/* TOP ROW: FULL-WIDTH AUTO-GROWING TEXTAREA */}
             <div className="composer-textarea-wrap">
               <textarea
+                id="workspace-composer"
+                name="question"
                 ref={textareaRef}
                 className="composer-textarea"
                 rows={1}
@@ -4083,7 +4159,7 @@ export default function HomePage() {
                     onClick={clearDocSelection}
                   >
                     <span>
-                      Filter: {selectedDocIds.length === 1 ? `📄 ${selectedDocs[0]?.filename.length > 20 ? selectedDocs[0]?.filename.slice(0, 18) + "…" : selectedDocs[0]?.filename}` : `📚 ${selectedDocIds.length} Docs Selected`}
+                      Filter: {selectedDocIds.length === 1 ? (selectedDocs[0]?.filename.length > 20 ? selectedDocs[0]?.filename.slice(0, 18) + "…" : selectedDocs[0]?.filename) : `${selectedDocIds.length} docs selected`}
                     </span>
                     <span className="filter-chip-close">✕ (All Docs)</span>
                   </div>
@@ -4475,7 +4551,7 @@ export default function HomePage() {
                           className={`library-select-btn ${isSelected ? "selected" : ""}`}
                           onClick={() => toggleDocSelection(d.id)}
                         >
-                          {isSelected ? "✓ Selected" : "+ Select"}
+                          {isSelected ? "Selected" : "Select"}
                         </button>
 
                         <button
@@ -4586,35 +4662,54 @@ export default function HomePage() {
                   className={"settings-tab-btn " + (settingsTab === "security" ? "settings-tab-btn-active" : "")}
                   onClick={() => setSettingsTab("security")}
                 >
-                  <span>🔒</span> Security
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                    <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                  </svg>
+                  <span>Security</span>
                 </button>
                 <button
                   type="button"
                   className={"settings-tab-btn " + (settingsTab === "profile" ? "settings-tab-btn-active" : "")}
                   onClick={() => setSettingsTab("profile")}
                 >
-                  <span>👤</span> Profile & Account
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                    <circle cx="12" cy="7" r="4" />
+                  </svg>
+                  <span>Profile & Account</span>
                 </button>
                 <button
                   type="button"
                   className={"settings-tab-btn " + (settingsTab === "appearance" ? "settings-tab-btn-active" : "")}
                   onClick={() => setSettingsTab("appearance")}
                 >
-                  <span>🎨</span> Theme
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <circle cx="12" cy="12" r="5" />
+                    <line x1="12" y1="1" x2="12" y2="3" />
+                    <line x1="12" y1="21" x2="12" y2="23" />
+                  </svg>
+                  <span>Theme</span>
                 </button>
                 <button
                   type="button"
                   className={"settings-tab-btn " + (settingsTab === "rag" ? "settings-tab-btn-active" : "")}
                   onClick={() => setSettingsTab("rag")}
                 >
-                  <span>⚡</span> AI Retrieval
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" />
+                  </svg>
+                  <span>AI Retrieval</span>
                 </button>
                 <button
                   type="button"
                   className={"settings-tab-btn " + (settingsTab === "data" ? "settings-tab-btn-active" : "")}
                   onClick={() => setSettingsTab("data")}
                 >
-                  <span>🛡️</span> Data & Privacy
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                  </svg>
+                  <span>Data & Privacy</span>
                 </button>
               </div>
 
@@ -4777,7 +4872,12 @@ export default function HomePage() {
                       className="settings-btn-danger"
                       onClick={handleLogoutAll}
                     >
-                      <span>🚪</span> Sign Out of All Sessions
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                        <polyline points="16 17 21 12 16 7" />
+                        <line x1="21" y1="12" x2="9" y2="12" />
+                      </svg>
+                      <span>Sign Out of All Sessions</span>
                     </button>
                   </div>
                 </div>
@@ -4828,7 +4928,7 @@ export default function HomePage() {
                             title="Registered email address is permanently bound to this account."
                           />
                           <span className="settings-verified-badge">
-                            ✓ Verified
+                            Verified
                           </span>
                         </div>
                       </div>
@@ -4873,15 +4973,25 @@ export default function HomePage() {
                         className={"theme-option-card " + (theme === "light" ? "theme-option-card-active" : "")}
                       >
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-                          <span style={{ fontSize: 26 }}>☀️</span>
+                          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--gold-accent)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                            <circle cx="12" cy="12" r="5" />
+                            <line x1="12" y1="1" x2="12" y2="3" />
+                            <line x1="12" y1="21" x2="12" y2="23" />
+                            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64" />
+                            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78" />
+                            <line x1="1" y1="12" x2="3" y2="12" />
+                            <line x1="21" y1="12" x2="23" y2="12" />
+                            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36" />
+                            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22" />
+                          </svg>
                           {theme === "light" && (
-                            <span style={{ fontSize: 11, fontWeight: 700, color: "#0c2340", background: "#e2e8f0", padding: "2px 8px", borderRadius: 9999 }}>Active</span>
+                            <span style={{ fontSize: 11, fontWeight: 600, color: "#0c2340", background: "#e2e8f0", padding: "2px 8px", borderRadius: 6 }}>Active</span>
                           )}
                         </div>
                         <div>
                           <strong style={{ fontSize: 14, display: "block", color: "var(--navy-dark)" }}>Light Mode</strong>
                           <p style={{ fontSize: 12, color: "var(--text-muted)", margin: "4px 0 0", lineHeight: 1.4 }}>
-                            Warm cream paper aesthetic with crisp navy typography and high legibility.
+                            Warm cream paper palette with navy typography and crisp contrast.
                           </p>
                         </div>
                       </button>
@@ -4892,9 +5002,11 @@ export default function HomePage() {
                         className={"theme-option-card " + (theme === "dark" ? "theme-option-card-active" : "")}
                       >
                         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%" }}>
-                          <span style={{ fontSize: 26 }}>🌙</span>
+                          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="var(--navy-dark)" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+                          </svg>
                           {theme === "dark" && (
-                            <span style={{ fontSize: 11, fontWeight: 700, color: "#60a5fa", background: "#1e3a5f", padding: "2px 8px", borderRadius: 9999 }}>Active</span>
+                            <span style={{ fontSize: 11, fontWeight: 600, color: "#93c5fd", background: "#1e3a5f", padding: "2px 8px", borderRadius: 6 }}>Active</span>
                           )}
                         </div>
                         <div>
@@ -5037,7 +5149,7 @@ export default function HomePage() {
                   </div>
 
                   <div className="settings-card settings-card-guarantee">
-                    <div className="settings-card-title settings-card-guarantee-title">🛡️ Privacy & Confidentiality Guarantee</div>
+                    <div className="settings-card-title settings-card-guarantee-title">Privacy & Confidentiality Guarantee</div>
                     <p className="settings-card-guarantee-desc">
                       FindexFlow operates under a strict zero cloud leakage policy. Your documents, text embeddings, and chat queries are processed entirely on your local machine. No data is ever transmitted to external servers.
                     </p>
