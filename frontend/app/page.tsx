@@ -4097,7 +4097,12 @@ export default function HomePage() {
         {/* ==========================================================
             CHATGPT / GEMINI STYLE 2-TIER FLOATING BOTTOM COMPOSER
         ========================================================== */}
-        <div className="composer-dock">
+        <div
+          className={
+            "composer-dock" +
+            (viewMode === "dashboard" || !hasMessages ? " composer-dock-dashboard" : "")
+          }
+        >
           <form className="composer-card" onSubmit={submit}>
             {/* TOP ROW: FULL-WIDTH AUTO-GROWING TEXTAREA */}
             <div className="composer-textarea-wrap">

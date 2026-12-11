@@ -1221,6 +1221,13 @@ input:-webkit-autofill:active {
   gap: 8px;
 }
 
+.composer-dock.composer-dock-dashboard {
+  position: static;
+  margin-top: auto;
+  padding-top: 4px;
+  padding-bottom: 16px;
+}
+
 .composer-card {
   width: 100%;
   max-width: 760px;
