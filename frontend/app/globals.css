@@ -5519,6 +5519,454 @@ input:-webkit-autofill:active {
   40% { opacity: 1; transform: translateY(-2px); }
 }
 
+/* 13. Universal Button Micro-Animations & Tactile Feedback */
+@keyframes buttonSheen {
+  0% { transform: translateX(-140%) skewX(-20deg); }
+  100% { transform: translateX(260%) skewX(-20deg); }
+}
+
+@keyframes bellRing {
+  0%, 100% { transform: rotate(0deg); }
+  20% { transform: rotate(14deg); }
+  40% { transform: rotate(-12deg); }
+  60% { transform: rotate(8deg); }
+  80% { transform: rotate(-5deg); }
+}
+
+@keyframes msgActionPop {
+  0% { transform: scale(0.82); }
+  55% { transform: scale(1.18); }
+  100% { transform: scale(1); }
+}
+
+@keyframes stopPulseRing {
+  0%, 100% { box-shadow: 0 2px 10px rgba(220, 38, 38, 0.35), 0 0 0 0 rgba(220, 38, 38, 0.38); }
+  50% { box-shadow: 0 2px 12px rgba(220, 38, 38, 0.45), 0 0 0 5px rgba(220, 38, 38, 0); }
+}
+
+/* Primary & CTA buttons: lift, light sheen sweep, and spring press */
+.btn-primary,
+.library-upload-btn,
+.settings-btn-save,
+.thread-new-chat-btn,
+.login-submit-btn {
+  position: relative;
+  overflow: hidden;
+  transition: background-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.18s ease;
+}
+
+.btn-primary::after,
+.library-upload-btn::after,
+.settings-btn-save::after,
+.thread-new-chat-btn::after,
+.login-submit-btn::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, 0.24) 50%,
+    rgba(255, 255, 255, 0) 100%
+  );
+  transform: translateX(-140%) skewX(-20deg);
+  pointer-events: none;
+}
+
+.btn-primary:hover:not(:disabled)::after,
+.library-upload-btn:hover:not(:disabled)::after,
+.settings-btn-save:hover:not(:disabled)::after,
+.thread-new-chat-btn:hover:not(:disabled)::after,
+.login-submit-btn:hover:not(:disabled)::after {
+  animation: buttonSheen 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-primary:hover:not(:disabled),
+.thread-new-chat-btn:hover:not(:disabled),
+.login-submit-btn:hover:not(:disabled) {
+  transform: translateY(-1.5px);
+  box-shadow: 0 8px 20px rgba(12, 35, 64, 0.22);
+}
+
+[data-theme="dark"] .btn-primary:hover:not(:disabled),
+[data-theme="dark"] .thread-new-chat-btn:hover:not(:disabled),
+[data-theme="dark"] .login-submit-btn:hover:not(:disabled) {
+  box-shadow: 0 8px 22px rgba(37, 99, 235, 0.42);
+}
+
+.btn-primary:active:not(:disabled),
+.library-upload-btn:active:not(:disabled),
+.settings-btn-save:active:not(:disabled),
+.thread-new-chat-btn:active:not(:disabled),
+.login-submit-btn:active:not(:disabled) {
+  transform: translateY(0) scale(0.97);
+}
+
+.btn-primary svg,
+.library-upload-btn svg,
+.thread-new-chat-btn svg {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-primary:hover:not(:disabled) svg,
+.library-upload-btn:hover:not(:disabled) svg {
+  transform: translateY(-1.5px);
+}
+
+.thread-new-chat-btn:hover:not(:disabled) svg {
+  transform: rotate(90deg) scale(1.08);
+}
+
+/* Secondary, outlined, toolbar, pill, and danger buttons */
+.btn-secondary,
+.thread-back-btn,
+.thread-action-btn:not(.thread-new-chat-btn),
+.library-select-btn,
+.library-mini-btn,
+.doc-filter-pill,
+.library-fmt-pill,
+.settings-btn-danger,
+.composer-think-btn,
+.composer-scope-dropdown,
+.scope-action-btn,
+.composer-filter-chip,
+.msg-sources-trigger,
+.code-copy-btn,
+.drawer-copy-btn,
+.sources-drawer-close,
+.login-tab-btn {
+  transition: background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-secondary:hover:not(:disabled),
+.library-select-btn:hover:not(:disabled),
+.library-mini-btn:hover:not(:disabled),
+.doc-filter-pill:hover:not(:disabled),
+.library-fmt-pill:hover:not(:disabled),
+.composer-think-btn:hover:not(:disabled),
+.composer-scope-dropdown:hover:not(:disabled),
+.scope-action-btn:hover:not(:disabled),
+.composer-filter-chip:hover,
+.msg-sources-trigger:hover,
+.code-copy-btn:hover,
+.drawer-copy-btn:hover,
+.sources-drawer-close:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(12, 35, 64, 0.08);
+}
+
+.thread-back-btn:hover,
+.thread-action-btn:not(.thread-new-chat-btn):hover:not(:disabled) {
+  transform: translateY(-1px);
+}
+
+.btn-secondary:active:not(:disabled),
+.thread-back-btn:active:not(:disabled),
+.thread-action-btn:active:not(:disabled),
+.library-select-btn:active:not(:disabled),
+.library-mini-btn:active:not(:disabled),
+.doc-filter-pill:active:not(:disabled),
+.library-fmt-pill:active:not(:disabled),
+.settings-btn-danger:active:not(:disabled),
+.composer-think-btn:active:not(:disabled),
+.composer-scope-dropdown:active:not(:disabled),
+.scope-action-btn:active:not(:disabled),
+.composer-filter-chip:active,
+.msg-sources-trigger:active,
+.code-copy-btn:active,
+.drawer-copy-btn:active,
+.sources-drawer-close:active,
+.login-tab-btn:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.btn-secondary svg,
+.thread-back-btn svg,
+.thread-export-trigger .thread-caret-icon,
+.composer-think-btn svg,
+.settings-btn-danger svg {
+  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.btn-secondary:hover:not(:disabled) svg {
+  transform: translateX(1.5px) scale(1.08);
+}
+
+.thread-back-btn:hover svg {
+  transform: translateX(-2px);
+}
+
+.thread-export-trigger:hover .thread-caret-icon {
+  transform: translateY(1.5px);
+}
+
+.composer-think-btn:hover svg {
+  transform: scale(1.12) rotate(-6deg);
+}
+
+.settings-btn-danger:hover svg {
+  transform: scale(1.08);
+}
+
+/* Icon-only & close buttons */
+.nav-icon-btn,
+.composer-action-icon-btn,
+.composer-mic-btn,
+.recent-doc-delete-btn,
+.library-delete-btn,
+.library-close-btn,
+.modal-close-btn,
+.sidebar-mobile-close,
+.conv-action-btn,
+.user-menu-btn,
+.library-search-clear,
+.app-notice button,
+.login-theme-btn {
+  transition: background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.15s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-icon-btn:hover,
+.composer-action-icon-btn:hover:not(:disabled),
+.composer-mic-btn:hover,
+.recent-doc-delete-btn:hover,
+.library-delete-btn:hover,
+.library-close-btn:hover,
+.sidebar-mobile-close:hover,
+.user-menu-btn:hover,
+.library-search-clear:hover,
+.app-notice button:hover,
+.login-theme-btn:hover {
+  transform: translateY(-1px) scale(1.05);
+}
+
+.conv-action-btn:hover {
+  transform: scale(1.12);
+}
+
+.nav-icon-btn:active,
+.composer-action-icon-btn:active:not(:disabled),
+.composer-mic-btn:active,
+.composer-send-circle-btn:active:not(:disabled),
+.recent-doc-delete-btn:active,
+.library-delete-btn:active,
+.library-close-btn:active,
+.modal-close-btn:active,
+.sidebar-mobile-close:active,
+.conv-action-btn:active,
+.user-menu-btn:active,
+.library-search-clear:active,
+.app-notice button:active,
+.login-theme-btn:active {
+  transform: scale(0.91) !important;
+}
+
+.nav-icon-btn svg,
+.composer-action-icon-btn svg,
+.composer-mic-btn svg,
+.composer-send-circle-btn svg,
+.recent-doc-delete-btn svg,
+.library-delete-btn svg,
+.library-close-btn svg,
+.login-theme-btn svg,
+.settings-toggle-eye svg,
+.login-eye-btn svg {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.theme-toggle-btn:hover svg,
+.login-theme-btn:hover svg {
+  transform: rotate(22deg) scale(1.1);
+}
+
+.nav-icon-btn:has(.bell-badge):hover svg {
+  transform-origin: top center;
+  animation: bellRing 0.55s ease-in-out;
+}
+
+.sidebar-toggle-btn:hover svg {
+  transform: scaleX(1.1);
+}
+
+.composer-action-icon-btn:hover:not(:disabled) svg {
+  transform: rotate(90deg) scale(1.08);
+}
+
+.composer-mic-btn:hover svg {
+  transform: scale(1.12);
+}
+
+.composer-send-circle-btn:hover:not(:disabled) svg {
+  transform: translateY(-1.5px);
+}
+
+.composer-stop-circle-btn {
+  animation: stopPulseRing 1.6s ease-in-out infinite;
+}
+
+.recent-doc-delete-btn:hover svg,
+.library-delete-btn:hover svg {
+  transform: rotate(-8deg) scale(1.1);
+}
+
+.library-close-btn:hover svg {
+  transform: rotate(90deg);
+}
+
+.settings-toggle-eye:hover svg,
+.login-eye-btn:hover svg {
+  transform: scale(1.14);
+}
+
+.settings-toggle-eye:active svg,
+.login-eye-btn:active svg {
+  transform: scale(0.9);
+}
+
+/* Message action bar buttons */
+.msg-icon-btn:hover {
+  transform: translateY(-1.5px) scale(1.08);
+}
+
+.msg-icon-btn:active {
+  transform: scale(0.9) !important;
+}
+
+.msg-icon-btn.active,
+.msg-icon-btn.active-like,
+.msg-icon-btn.active-dislike {
+  animation: msgActionPop 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Sidebar nav, dropdown items, links, and interactive tiles */
+.nav-item,
+.sidebar-section-title button,
+.card-topbar-link,
+.logout-dropdown button,
+.export-dropdown-item,
+.msg-more-menu-item,
+.action-tile,
+.upgrade-card,
+.theme-option-card,
+.login-link-btn {
+  transition: background-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    color 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-item svg,
+.action-tile-icon,
+.upgrade-icon-wrap svg,
+.upgrade-arrow {
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nav-item:hover {
+  transform: translateX(3px);
+}
+
+.nav-item:hover svg {
+  transform: scale(1.08);
+}
+
+.nav-item:active {
+  transform: translateX(1px) scale(0.985);
+}
+
+.sidebar-section-title button:hover,
+.card-topbar-link:hover {
+  transform: translateX(2px);
+}
+
+.sidebar-section-title button:active,
+.card-topbar-link:active {
+  transform: scale(0.96);
+}
+
+.logout-dropdown button:hover,
+.export-dropdown-item:hover,
+.msg-more-menu-item:hover {
+  transform: translateX(2px);
+}
+
+.logout-dropdown button:active,
+.export-dropdown-item:active,
+.msg-more-menu-item:active {
+  transform: scale(0.98);
+}
+
+.action-tile:hover {
+  transform: translateY(-2.5px);
+  box-shadow: var(--shadow-sm);
+}
+
+.action-tile:hover .action-tile-icon {
+  transform: scale(1.1) rotate(-4deg);
+}
+
+.action-tile:active {
+  transform: translateY(0) scale(0.97);
+}
+
+.upgrade-card:hover {
+  transform: translateY(-1.5px);
+  box-shadow: var(--shadow-sm);
+}
+
+.upgrade-card:hover .upgrade-icon-wrap svg {
+  transform: rotate(-10deg) scale(1.1);
+}
+
+.upgrade-card:hover .upgrade-arrow {
+  transform: translateX(3px);
+}
+
+.upgrade-card:active {
+  transform: translateY(0) scale(0.98);
+}
+
+.theme-option-card:hover {
+  transform: translateY(-2px);
+  box-shadow: var(--shadow-sm);
+}
+
+.theme-option-card:active,
+.settings-tab-btn:active {
+  transform: scale(0.97);
+}
+
+.login-tab-btn:hover:not(.login-tab-btn-active) {
+  transform: translateY(-1px);
+}
+
+.login-link-btn:hover {
+  transform: translateY(-1px);
+}
+
+.login-back-btn:hover {
+  transform: translateX(-3px);
+}
+
+.login-link-btn:active {
+  transform: scale(0.96);
+}
+
 /* 9. Accessibility: Respect User Reduced Motion Preference */
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {

@@ -226,6 +226,7 @@ export default function LoginPage() {
 
           <button
             type="button"
+            className="login-theme-btn"
             onClick={toggleTheme}
             style={{
               ...styles.themeBtn,
@@ -265,6 +266,7 @@ export default function LoginPage() {
           <div className="login-tabs" style={{ ...styles.tabs, background: isDark ? "#101826" : "#f4f2ed" }}>
             <button
               type="button"
+              className={`login-tab-btn ${mode === "login" ? "login-tab-btn-active" : ""}`}
               onClick={() => {
                 setMode("login");
                 setError("");
@@ -287,6 +289,7 @@ export default function LoginPage() {
 
             <button
               type="button"
+              className={`login-tab-btn ${mode === "register" ? "login-tab-btn-active" : ""}`}
               onClick={() => {
                 setMode("register");
                 setError("");
@@ -311,6 +314,7 @@ export default function LoginPage() {
           <div style={{ marginBottom: "20px" }}>
             <button
               type="button"
+              className="login-link-btn login-back-btn"
               onClick={() => {
                 setMode("login");
                 setError("");
@@ -437,6 +441,7 @@ export default function LoginPage() {
               {mode === "login" && (
                 <button
                   type="button"
+                  className="login-link-btn"
                   onClick={() => {
                     setMode("forgot");
                     setError("");
@@ -490,6 +495,7 @@ export default function LoginPage() {
               />
               <button
                 type="button"
+                className="login-eye-btn"
                 onClick={() => setShowPassword((prev) => !prev)}
                 aria-label={showPassword ? "Hide password" : "Show password"}
                 title={showPassword ? "Hide password" : "Show password"}
@@ -581,6 +587,7 @@ export default function LoginPage() {
                 />
                 <button
                   type="button"
+                  className="login-eye-btn"
                   onClick={() => setShowConfirmPassword((prev) => !prev)}
                   aria-label={showConfirmPassword ? "Hide password" : "Show password"}
                   title={showConfirmPassword ? "Hide password" : "Show password"}
@@ -691,6 +698,7 @@ export default function LoginPage() {
 
           <button
             type="submit"
+            className="login-submit-btn"
             disabled={loading}
             style={{
               ...styles.submit,
