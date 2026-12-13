@@ -1,158 +1,159 @@
-# FindexFlow ✦ Document Intelligence Workspace
+<div align="center">
 
-> **Private, Hybrid AI Knowledge Engine.** Upload your PDFs, Word documents (.docx), text files, and markdown notes. Get instant, reliable answers grounded in your documents with exact page citations and zero cloud data leakage.
+# ✦ FindexFlow
 
-[![Live Demo](https://img.shields.io/badge/Demo-Live%20on%20Vercel-success?style=for-the-badge&logo=vercel)](https://findex-flow.vercel.app/)
-[![API Status](https://img.shields.io/badge/API-Render%20Cloud-informational?style=for-the-badge&logo=render)](https://findexflow.onrender.com/api/health)
+### Your documents. Your questions. Answers with evidence.
 
-🌐 **Live Website**: [https://findex-flow.vercel.app/](https://findex-flow.vercel.app/)  
-⚡ **Cloud API**: [https://findexflow.onrender.com/](https://findexflow.onrender.com/)
+**AI-powered Document Intelligence Workspace · Hybrid RAG · Local & Cloud AI**
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-[![Next.js](https://img.shields.io/badge/Next.js-16.4.3-black)](https://nextjs.org/)
-[![React](https://img.shields.io/badge/React-19.2.0-blue)](https://react.dev/)
-[![FastAPI](https://img.shields.io/badge/FastAPI-0.115+-009688)](https://fastapi.tiangolo.com/)
-[![Ollama](https://img.shields.io/badge/Ollama-qwen2.5%3A3b-orange)](https://ollama.ai/)
-[![Embeddings](https://img.shields.io/badge/Embeddings-multilingual--e5--small-purple)](https://huggingface.co/intfloat/multilingual-e5-small)
+[![Live Demo](https://img.shields.io/badge/Live%20Demo-Explore%20FindexFlow-6366F1?style=for-the-badge&logo=vercel&logoColor=white)](https://findex-flow.vercel.app/)
+[![API](https://img.shields.io/badge/API-Health%20Check-059669?style=for-the-badge&logo=fastapi&logoColor=white)](https://findexflow.onrender.com/api/health)
 
----
+![Next.js](https://img.shields.io/badge/Next.js-000000?style=flat-square&logo=nextdotjs)
+![React](https://img.shields.io/badge/React-20232A?style=flat-square&logo=react)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=flat-square&logo=typescript&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=flat-square&logo=fastapi&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?style=flat-square&logo=python&logoColor=white)
+![Ollama](https://img.shields.io/badge/Ollama-Local%20AI-black?style=flat-square)
+![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)
 
-## 🌟 Highlights & Key Features
+[Overview](#-overview) · [Features](#-features) · [Architecture](#-architecture) · [Quick Start](#-quick-start) · [Deployment](#-deployment)
 
-- **Multi-Format Ingestion**: Full support for `.pdf`, `.docx`, `.txt`, `.md`, and `.markdown` documents with automatic page-level chunking and validation.
-- **Grounded AI Answers**: Every response cites exact page numbers, document names, and snippet excerpts so you never have to guess whether the AI is hallucinating.
-- **Token-by-Token Streaming**: Live Server-Sent Events (SSE) streaming answer generation powered locally by Ollama (`qwen2.5:3b`).
-- **Hybrid Vector Retrieval & RRF**: Combines dense semantic vector search (`multilingual-e5-small`) with BM25 lexical keyword ranking using Reciprocal Rank Fusion.
-- **Multi-User Isolation**: Single-tenant SQLite architecture with user-scoped database isolation, unique per-user document indexes, and IDOR protection.
-- **Bank-Grade Authentication**: Modern Argon2id password hashing, cryptographically random 32-byte session tokens hashed with SHA-256 before storage, and HttpOnly session cookies.
-- **Voice Dictation & Text-to-Speech**: Integrated Web Speech API microphone dictation and response speech synthesis.
-- **Document Scope Filtering**: Ask questions across all documents or restrict retrieval scope to a specific document.
-- **Full Conversation History**: Create, rename, switch between, and delete conversation threads with message persistence in SQLite.
-- **Settings & Profile Customization**: Dedicated Settings modal for password updating, display name customization, session revocation ("Sign Out of All Sessions"), and RAG retrieval tuning (Top-K and similarity threshold).
-- **Midnight Obsidian Dark Mode**: Complete dark palette with Sun/Moon navbar quick toggle, dedicated theme settings, and automatic system preference detection.
-- **100% Localhost Privacy**: Documents, embeddings, vector search, and LLM inferences happen 100% locally. Zero telemetry, zero cloud data transfer.
+</div>
 
 ---
 
-## 🛠️ Architecture & Tech Stack
+## ✨ Overview
 
+**FindexFlow** turns static documents into an interactive AI knowledge workspace. Upload PDFs, Word documents, text files or Markdown notes, ask questions in natural language, and receive streamed answers with traceable source citations.
+
+Unlike a basic chatbot, FindexFlow uses **Retrieval-Augmented Generation (RAG)** to retrieve relevant evidence before generating an answer. It combines semantic search and keyword ranking, supports local AI through Ollama, and offers a cloud deployment option through Groq.
+
+## ⚡ Features
+
+| Capability | What it offers |
+| :--- | :--- |
+| 📂 Multi-format ingestion | PDF, DOCX, TXT, MD and Markdown support with token-aware chunking. |
+| 🔎 Source-grounded answers | Document names, page references where available, and source excerpts. |
+| 🧠 Hybrid RAG | Dense semantic search + BM25 keyword ranking + Reciprocal Rank Fusion (RRF). |
+| ⚡ Real-time streaming | Token-by-token responses through Server-Sent Events (SSE). |
+| 🔐 User isolation | User-scoped documents, indexes, sessions and conversation history. |
+| 🎙️ Voice interaction | Microphone dictation and text-to-speech through Web Speech API. |
+| 🎯 Document filtering | Search all documents or focus on a selected document. |
+| 💬 Chat workspace | Create, rename, switch and delete persistent conversations. |
+| ⚙️ Personalization | Profile settings, password updates, session revocation and RAG tuning. |
+| 🌙 Adaptive interface | Midnight Obsidian dark mode, light mode and system theme detection. |
+
+## 🏗 Architecture
+
+```mermaid
+flowchart TD
+    U[User] --> F[Next.js / React Workspace]
+    F <-->|HTTP / SSE| A[FastAPI Backend]
+    A --> D[Document Loaders]
+    D --> C[Token Chunking]
+    C --> E[Multilingual E5 Embeddings]
+    E --> S[(Storage / Document Index)]
+    A --> R[Hybrid Retrieval]
+    S --> R
+    R --> V[Dense Search]
+    R --> B[BM25 Search]
+    V --> X[Reciprocal Rank Fusion]
+    B --> X
+    X --> L{Generation Mode}
+    L --> O[Ollama - Local]
+    L --> G[Groq - Cloud]
+    O --> Q[Answer + Source Citations]
+    G --> Q
+    Q --> F
 ```
-┌────────────────────────────────────────────────────────┐
-│            Frontend (Next.js 16.4.3 / React 19)        │
-│  - Turbopack compilation + TypeScript 5.9.0            │
-│  - SSE Streaming Chat + Real-time Citations UI         │
-│  - Plus Jakarta Sans Design System + Dark / Light Mode │
-└───────────────────────────┬────────────────────────────┘
-                            │ HTTP / SSE (/api/*)
-┌───────────────────────────▼────────────────────────────┐
-│                  Backend (FastAPI)                     │
-│  - Document Loaders (pypdf, python-docx, text/md)      │
-│  - Token Chunker (400 token limit, 60 overlap)         │
-│  - Embedding Engine (intfloat/multilingual-e5-small)   │
-│  - Hybrid Search (Dense Cosine Similarity + BM25 RRF)  │
-│  - SQLite Storage (Users, Sessions, Docs, Chunks)      │
-│  - In-Memory Health Check Cache (10s TTL)              │
-└───────────────────────────┬────────────────────────────┘
-                            │ Localhost:11434
-┌───────────────────────────▼────────────────────────────┐
-│                    Ollama (Local LLM)                  │
-│  - Model: qwen2.5:3b                                   │
-│  - Zero data sent outside your local machine           │
-└────────────────────────────────────────────────────────┘
-```
 
----
+### Technology stack
 
-## 🚀 Quick Start Guide
+| Layer | Technologies |
+| :--- | :--- |
+| Frontend | Next.js, React, TypeScript, Turbopack |
+| Backend | Python, FastAPI, Uvicorn |
+| Retrieval | multilingual-e5-small, cosine similarity, BM25, RRF |
+| Generation | Ollama (`qwen2.5:3b`), Groq Cloud |
+| Storage | SQLite; Neon / S3 integrations in project structure |
+| Authentication | Argon2id, SHA-256 session token hashes, HttpOnly cookies |
+| Deployment | Vercel, Render |
+
+### How the RAG pipeline works
+
+1. Upload a supported document and extract its text and metadata.
+2. Split text into chunks (400-token limit, 60-token overlap).
+3. Generate embeddings and index document chunks.
+4. Retrieve relevant chunks using dense and BM25 search.
+5. Combine rankings using RRF and provide evidence to the language model.
+6. Stream the generated answer with source references back to the workspace.
+
+## 🚀 Quick Start
 
 ### Prerequisites
 
-1. **Python 3.10+** (Python 3.11 / 3.12 / 3.14 recommended)
-2. **Node.js 18+** and `npm`
-3. **Ollama** installed on your system ([Download Ollama](https://ollama.ai/))
+- Python 3.10+
+- Node.js (a version supported by the project's Next.js release) and npm
+- [Ollama](https://ollama.com/) for local inference
 
----
-
-### Step 1: Start Ollama and Pull the Model
-
-Ensure the Ollama daemon is running on your system, then pull the configured model:
+### 1. Prepare the local model
 
 ```bash
 ollama pull qwen2.5:3b
-```
-
-Verify Ollama is reachable:
-```bash
 curl http://localhost:11434/api/tags
 ```
 
----
+### 2. Start the backend
 
-### Step 2: Backend Setup (FastAPI)
+From the `rag-chatbot` directory:
 
-1. Open a terminal and navigate to the `rag-chatbot` directory:
-   ```bash
-   cd rag-chatbot
-   ```
-
-2. Create and activate a Python virtual environment:
-   ```bash
-   # On Windows (PowerShell):
-   python -m venv .venv
-   .venv\Scripts\activate
-
-   # On macOS / Linux:
-   python3 -m venv .venv
-   source .venv/bin/activate
-   ```
-
-3. Install required Python packages:
-   ```bash
-   pip install -r requirements.txt
-   ```
-
-4. Configure environment variables (optional, defaults are pre-configured):
-   ```bash
-   # Copy example environment configuration if needed
-   cp .env.example .env
-   ```
-
-5. Start the FastAPI backend server:
-   ```bash
-   uvicorn backend.main:app --reload --port 8000
-   ```
-
-The backend server will run at **`http://localhost:8000`**. You can verify health at **`http://localhost:8000/api/health`** and view interactive OpenAPI docs at **`http://localhost:8000/docs`**.
-
----
-
-### Step 3: Frontend Setup (Next.js)
-
-1. Open a second terminal and navigate to the frontend directory:
-   ```bash
-   cd rag-chatbot/frontend
-   ```
-
-2. Install dependencies:
-   ```bash
-   npm install
-   ```
-
-3. Start the Next.js development server:
-   ```bash
-   npm run dev
-   ```
-
-4. Open your browser and navigate to:
-   ```
-   http://localhost:3000
-   ```
-
----
-
-## 📂 Project Structure
-
+```bash
+python -m venv .venv
 ```
+
+Activate the environment:
+
+```powershell
+# Windows PowerShell
+.\.venv\Scripts\Activate.ps1
+```
+
+```bash
+# macOS / Linux
+source .venv/bin/activate
+```
+
+```bash
+pip install -r requirements.txt
+uvicorn backend.main:app --reload --port 8000
+```
+
+Copy `.env.example` to `.env` if custom configuration is needed.
+
+### 3. Start the frontend
+
+In a separate terminal, from `rag-chatbot`:
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+| Local service | URL |
+| :--- | :--- |
+| Workspace | http://localhost:3000 |
+| Backend | http://localhost:8000 |
+| API docs | http://localhost:8000/docs |
+| Health check | http://localhost:8000/api/health |
+
+## 📁 Project Structure
+
+<details>
+<summary><b>Explore the repository structure</b></summary>
+
+```text
 rag-chatbot/
 ├── backend/                   # Python FastAPI Backend & RAG Engine
 │   ├── ragchat/               # Core intelligence (chunking, embeddings, retrieval, storage)
@@ -193,98 +194,131 @@ rag-chatbot/
 └── README.md                  # Project overview and setup instructions
 ```
 
----
+</details>
 
-## 🧪 Testing & Verification
+## 📡 API Reference
 
-Run the automated test suites to verify system security, authentication isolation, and frontend compilation:
+<details>
+<summary><b>View all API endpoints</b></summary>
+
+
+### Authentication
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/auth/register` | Register a new account (email, password, display_name). |
+| `POST` | `/api/auth/login` | Login with email & password (sets secure HttpOnly session cookie). |
+| `POST` | `/api/auth/logout` | Revoke active session and clear cookie. |
+| `GET` | `/api/auth/me` | Retrieve current authenticated user profile. |
+| `PATCH` | `/api/auth/profile` | Update user display name. |
+| `POST` | `/api/auth/change-password` | Change account password with current verification. |
+| `POST` | `/api/auth/reset-password` | Reset account password. |
+| `POST` | `/api/auth/logout-all` | Revoke all active sessions across all devices. |
+
+### Documents & Ingestion
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/documents` | List user's uploaded documents with page and chunk metrics. |
+| `POST` | `/api/documents/upload` | Upload & index document (.pdf, .docx, .txt, .md). |
+| `DELETE` | `/api/documents/{id}` | Delete a document and its cascading vector chunks. |
+| `DELETE` | `/api/documents/clear` | Delete all documents belonging to current user. |
+
+### Conversations & RAG Streaming
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/conversations` | List all conversation threads for current user. |
+| `POST` | `/api/conversations` | Create a new conversation thread. |
+| `GET` | `/api/conversations/{id}` | Retrieve thread message history and citation sources. |
+| `PATCH` | `/api/conversations/{id}` | Rename conversation thread. |
+| `DELETE` | `/api/conversations/{id}` | Delete a conversation thread and its messages. |
+| `DELETE` | `/api/conversations/clear` | Clear all conversation history for user. |
+| `POST` | `/api/chat/stream` | Server-Sent Events (SSE) streaming QA grounded in documents. |
+| `POST` | `/api/chat` | Synchronous JSON chat response. |
+
+### System Health
+
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/health` | System status, host Ollama availability, and model readiness (cached). |
+
+</details>
+
+
+## ☁️ Deployment
+
+FindexFlow supports a Vercel frontend and Render backend, with Groq for cloud inference. Free-tier deployment is possible subject to provider quotas, availability and current pricing; continuous uptime is not guaranteed.
+
+<details>
+<summary><b>Backend — Render configuration</b></summary>
+
+- Root directory: `rag-chatbot` (or repository root if applicable)
+- Runtime: Python
+- Build command: `pip install --upgrade pip && pip install -r requirements.txt`
+- Start command: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
+
+| Environment variable | Example |
+| :--- | :--- |
+| `FRONTEND_ORIGIN` | `https://findex-flow.vercel.app,http://localhost:3000` |
+| `COOKIE_SECURE` | `true` |
+| `COOKIE_SAMESITE` | `none` |
+| `GROQ_API_KEY` | Your private Groq API key |
+| `CLOUD_LLM_MODEL` | `llama-3.3-70b-versatile` (check provider availability) |
+
+</details>
+
+<details>
+<summary><b>Frontend — Vercel configuration</b></summary>
+
+- Root directory: `rag-chatbot/frontend` (or `frontend`)
+- Import the repository and configure these variables:
+
+| Environment variable | Value |
+| :--- | :--- |
+| `NEXT_PUBLIC_API_URL` | `https://findexflow.onrender.com` |
+| `BACKEND_URL` | `https://findexflow.onrender.com` |
+
+</details>
+
+## 🔒 Security & Privacy
+
+- Argon2id password hashing and cryptographically random session tokens.
+- SHA-256 token hashes stored instead of raw session tokens.
+- HttpOnly session cookies and configurable cookie settings.
+- User-scoped queries, parameterized SQL and origin verification.
+- Filename sanitization and file signature validation.
+
+**Local vs. cloud:** A fully local configuration is designed to keep document processing and inference on your machine. Cloud mode uses hosted services and may transmit retrieved document context to the configured AI provider. Do not upload sensitive documents without reviewing the deployment configuration and provider policies.
+
+## 🧪 Testing
+
+Run from `rag-chatbot`:
 
 ```bash
-# 1. Run multi-tenant authentication and document isolation tests
+# Authentication and user isolation
 python backend/tests/test_auth_isolation.py
 
-# 2. Run security audit suite (SQLi, IDOR, Token Hashing, Traversal checks)
+# Security audit
 python backend/tests/test_security_audit.py
 
-# 3. Verify Next.js production build
+# Frontend production build
 cd frontend
 npm run build
 ```
 
----
-
-## 📡 API Endpoints Reference
-
-### Authentication
-- `POST   /api/auth/register` – Register a new account (`email`, `password`, `display_name`).
-- `POST   /api/auth/login` – Login with email & password (sets secure HttpOnly session cookie).
-- `POST   /api/auth/logout` – Revoke active session and clear cookie.
-- `GET    /api/auth/me` – Retrieve current authenticated user profile.
-- `PATCH  /api/auth/profile` – Update user display name.
-- `POST   /api/auth/change-password` – Change account password with current verification.
-- `POST   /api/auth/reset-password` – Reset account password.
-- `POST   /api/auth/logout-all` – Revoke all active sessions across all devices.
-
-### Documents & Ingestion
-- `GET    /api/documents` – List user's uploaded documents with page and chunk metrics.
-- `POST   /api/documents/upload` – Upload & index document (`.pdf`, `.docx`, `.txt`, `.md`).
-- `DELETE /api/documents/{id}` – Delete a document and its cascading vector chunks.
-- `DELETE /api/documents/clear` – Delete all documents belonging to current user.
-
-### Conversations & RAG Streaming
-- `GET    /api/conversations` – List all conversation threads for current user.
-- `POST   /api/conversations` – Create a new conversation thread.
-- `GET    /api/conversations/{id}` – Retrieve thread message history and citation sources.
-- `PATCH  /api/conversations/{id}` – Rename conversation thread.
-- `DELETE /api/conversations/{id}` – Delete a conversation thread and its messages.
-- `DELETE /api/conversations/clear` – Clear all conversation history for user.
-- `POST   /api/chat/stream` – Server-Sent Events (SSE) streaming QA grounded in documents.
-- `POST   /api/chat` – Synchronous JSON chat response.
-
-### System Health
-- `GET    /api/health` – System status, host Ollama availability, and model readiness (cached).
-
----
-
-## ☁️ 24/7 Cloud Deployment (Zero Cost ₹0)
-
-FindexFlow is fully optimized for **₹0 free-tier cloud deployment** on **Vercel** (Frontend) and **Render** (Backend) with **Groq Cloud API** for ultra-fast, zero-RAM LLM streaming:
-
-### 1. Backend on Render.com (Free)
-1. Go to [Render Dashboard](https://dashboard.render.com/) → **New Web Service**.
-2. Connect your GitHub repository (`FindexFlow`).
-3. Set **Root Directory** to `rag-chatbot` (or leave empty if repo root is the app).
-4. Select **Python 3** runtime:
-   - **Build Command**: `pip install --upgrade pip && pip install -r requirements.txt`
-   - **Start Command**: `uvicorn backend.main:app --host 0.0.0.0 --port $PORT`
-5. Under **Environment Variables**, add:
-   - `FRONTEND_ORIGIN`: `https://findexflow.vercel.app,http://localhost:3000`
-   - `COOKIE_SECURE`: `true`
-   - `COOKIE_SAMESITE`: `none`
-   - `GROQ_API_KEY`: *(Your free key from [console.groq.com](https://console.groq.com/keys))*
-   - `CLOUD_LLM_MODEL`: `llama-3.3-70b-versatile` (or `qwen-2.5-32b`)
-6. Click **Deploy Web Service**. You will receive an API URL like `https://findexflow-backend.onrender.com`.
-
-### 2. Frontend on Vercel.com (Free)
-1. Go to [Vercel Dashboard](https://vercel.com/new) → Import your repository (`FindexFlow`).
-2. Set **Root Directory** to `rag-chatbot/frontend` (or `frontend`).
-3. Under **Environment Variables**, add:
-   - `NEXT_PUBLIC_API_URL`: `https://findexflow-backend.onrender.com`
-   - `BACKEND_URL`: `https://findexflow-backend.onrender.com`
-4. Click **Deploy**. Your app will be live at `https://findexflow.vercel.app` (or your chosen name) with free 24/7 SSL!
-
----
-
-## 🔒 Security & Data Privacy
-
-1. **Password Hashing**: Passwords hashed using modern **Argon2id** with salt generation via `pwdlib[argon2]`.
-2. **Session Security**: Cryptographically random 32-byte tokens (`secrets.token_urlsafe(32)`). Only SHA-256 token hashes are stored in the database. Cookies dispatched with `HttpOnly=True` and `SameSite="Lax"`.
-3. **Multi-User Data Isolation**: User-level SQL parameters (`WHERE user_id = ?`) enforced across all document and chat queries.
-4. **CSRF Protection**: Origin verification middleware restricts state-changing requests to trusted frontend origins (`http://localhost:3000`).
-5. **Path Traversal & Injection Shield**: File uploads sanitized via `Path(filename).name`, file magic bytes validated (`%PDF-`, `PK`), and 100% of SQL queries parameterized.
-
----
-
 ## 📄 License
 
-This project is licensed under the MIT License. See [LICENSE](LICENSE) for details.
+Distributed under the **MIT License**. See [LICENSE](LICENSE) for details.
+
+---
+
+<div align="center">
+
+### ✦ FindexFlow — Make your documents talk.
+
+If you find this project useful, consider giving the repository a ⭐.
+
+[**Explore the live workspace**](https://findex-flow.vercel.app/)
+
+</div>
