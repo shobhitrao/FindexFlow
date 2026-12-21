@@ -526,8 +526,10 @@ def initialize_database() -> None:
                     email TEXT NOT NULL UNIQUE,
                     password_hash TEXT NOT NULL,
                     display_name TEXT NOT NULL,
+                    role TEXT NOT NULL DEFAULT 'user',
                     created_at TEXT NOT NULL
                 );
+                ALTER TABLE users ADD COLUMN IF NOT EXISTS role TEXT NOT NULL DEFAULT 'user';
 
                 CREATE TABLE IF NOT EXISTS sessions (
                     id TEXT PRIMARY KEY,
@@ -605,6 +607,7 @@ def initialize_database() -> None:
                 email TEXT NOT NULL COLLATE NOCASE UNIQUE,
                 password_hash TEXT NOT NULL,
                 display_name TEXT NOT NULL,
+                role TEXT NOT NULL DEFAULT 'user',
                 created_at TEXT NOT NULL
             );
 
@@ -678,6 +681,15 @@ def initialize_database() -> None:
         )
 
         # Add ownership and storage columns to databases created earlier.
+        user_columns = _columns(conn, "users")
+        if "role" not in user_columns:
+            conn.execute(
+                """
+                ALTER TABLE users
+                ADD COLUMN role TEXT NOT NULL DEFAULT 'user'
+                """
+            )
+
         document_columns = _columns(conn, "documents")
         if "user_id" not in document_columns:
             conn.execute(
@@ -723,10 +735,14 @@ def create_user(
     email: str,
     password: str,
     display_name: str,
+    role: str = "user",
 ) -> dict:
     """Register a user and assign legacy data to the first account."""
     email = email.strip().lower()
     display_name = " ".join(display_name.split())
+    clean_role = (role or "user").strip().lower()
+    if clean_role not in ("user", "demo"):
+        raise ValueError("Invalid user role.")
 
     if not _is_valid_email(email):
         raise ValueError("A valid email address is required.")
@@ -754,21 +770,21 @@ def create_user(
             raise ValueError("An account with this email already exists.")
 
         user_count = conn.execute(
-            "SELECT COUNT(*) AS total FROM users"
+            "SELECT COUNT(*) AS total FROM users WHERE role = 'user'"
         ).fetchone()["total"]
 
         conn.execute(
             """
             INSERT INTO users (
-                id, email, password_hash, display_name, created_at
+                id, email, password_hash, display_name, role, created_at
             )
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (user_id, email, hashed_password, display_name, now),
+            (user_id, email, hashed_password, display_name, clean_role, now),
         )
 
-        # Only the first account receives old single-user records.
-        if user_count == 0:
+        # Only the first real account receives old single-user records.
+        if clean_role == "user" and user_count == 0:
             conn.execute(
                 "UPDATE documents SET user_id = ? WHERE user_id IS NULL",
                 (user_id,),
@@ -784,7 +800,7 @@ def create_user(
 
         row = conn.execute(
             """
-            SELECT id, email, display_name, created_at
+            SELECT id, email, display_name, role, created_at
             FROM users
             WHERE id = ?
             """,
@@ -792,6 +808,55 @@ def create_user(
         ).fetchone()
 
     return dict(row)
+
+
+def create_demo_user(display_name: str = "Demo Visitor") -> dict:
+    """Create an isolated, ephemeral demo user with a non-loginable random secret."""
+    clean_name = " ".join((display_name or "Demo Visitor").split())[:60] or "Demo Visitor"
+    demo_id = uuid.uuid4().hex[:12]
+    email = f"demo-{demo_id}@demo.findexflow.local"
+    random_secret = secrets.token_urlsafe(32)
+    return create_user(
+        email=email,
+        password=random_secret,
+        display_name=clean_name,
+        role="demo",
+    )
+
+
+def cleanup_expired_demo_users(max_age_hours: int = 24) -> int:
+    """Remove expired demo users and their isolated sandbox data."""
+    now = _now()
+    cutoff = (datetime.now(timezone.utc) - timedelta(hours=max(1, max_age_hours))).isoformat(
+        timespec="seconds"
+    )
+    with connection() as conn:
+        conn.execute(
+            "DELETE FROM sessions WHERE expires_at <= ?",
+            (now,),
+        )
+        stale_rows = conn.execute(
+            """
+            SELECT u.id
+            FROM users AS u
+            WHERE u.role = 'demo'
+              AND (
+                u.created_at <= ?
+                OR NOT EXISTS (
+                    SELECT 1 FROM sessions AS s
+                    WHERE s.user_id = u.id AND s.expires_at > ?
+                )
+              )
+            """,
+            (cutoff, now),
+        ).fetchall()
+        stale_ids = [r["id"] for r in stale_rows]
+        if not stale_ids:
+            return 0
+        for uid in stale_ids:
+            _invalidate_session_cache_for_user(uid)
+            conn.execute("DELETE FROM users WHERE id = ? AND role = 'demo'", (uid,))
+        return len(stale_ids)
 
 
 def authenticate_user(email: str, password: str) -> dict | None:
@@ -807,6 +872,9 @@ def authenticate_user(email: str, password: str) -> dict | None:
     if not row:
         return None
 
+    if (row["role"] or "user") == "demo":
+        return None
+
     try:
         valid = password_hash.verify(password, row["password_hash"])
     except Exception:
@@ -819,6 +887,7 @@ def authenticate_user(email: str, password: str) -> dict | None:
         "id": row["id"],
         "email": row["email"],
         "display_name": row["display_name"],
+        "role": row["role"] or "user",
         "created_at": row["created_at"],
     }
 
@@ -902,6 +971,7 @@ def get_user_by_session(token: str) -> dict | None:
                 u.id,
                 u.email,
                 u.display_name,
+                u.role,
                 u.created_at,
                 s.expires_at AS session_expires_at
             FROM sessions AS s
@@ -924,6 +994,7 @@ def get_user_by_session(token: str) -> dict | None:
         "id": row["id"],
         "email": row["email"],
         "display_name": row["display_name"],
+        "role": row["role"] or "user",
         "created_at": row["created_at"],
     }
     with _SESSION_CACHE_LOCK:
@@ -1037,12 +1108,15 @@ def reset_user_password(
 
     with connection() as conn:
         row = conn.execute(
-            "SELECT id FROM users WHERE email = ?",
+            "SELECT id, role FROM users WHERE email = ?",
             (clean_email,),
         ).fetchone()
 
         if not row:
             raise ValueError("No account found registered with this email address.")
+
+        if (row["role"] or "user") == "demo":
+            raise ValueError("Demo accounts cannot reset passwords.")
 
         user_id = row["id"]
         new_hash = password_hash.hash(new_password)
@@ -1078,7 +1152,7 @@ def update_user_profile(
             (clean_name, user_id),
         )
         row = conn.execute(
-            "SELECT id, email, display_name, created_at FROM users WHERE id = ?",
+            "SELECT id, email, display_name, role, created_at FROM users WHERE id = ?",
             (user_id,),
         ).fetchone()
 

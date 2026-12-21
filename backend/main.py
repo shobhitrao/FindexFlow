@@ -93,12 +93,18 @@ def _index_doc(**kwargs):
 def _retrieve_docs(*args, **kwargs):
     from ragchat.retrieval import retrieve
     return retrieve(*args, **kwargs)
+from ragchat.demo_seed import (
+    build_simulated_demo_answer,
+    seed_demo_workspace,
+)
 from ragchat.storage import (
     add_message,
     authenticate_user,
+    cleanup_expired_demo_users,
     clear_all_conversations,
     clear_all_documents,
     create_conversation,
+    create_demo_user,
     create_session,
     create_user,
     delete_conversation,
@@ -139,6 +145,18 @@ except ValueError:
     _raw_session_hours = 720
 SESSION_HOURS = max(1, min(_raw_session_hours, 720))  # Clamp between 1h and 30 days
 SESSION_MAX_AGE = SESSION_HOURS * 60 * 60
+
+try:
+    _raw_demo_hours = int(os.getenv("DEMO_SESSION_HOURS", "4"))
+except ValueError:
+    _raw_demo_hours = 4
+DEMO_SESSION_HOURS = max(1, min(_raw_demo_hours, 24))
+DEMO_MAX_DOCUMENTS = max(1, int(os.getenv("DEMO_MAX_DOCUMENTS", "5")))
+DEMO_MAX_UPLOAD_MB = max(1, min(int(os.getenv("DEMO_MAX_UPLOAD_MB", "2")), MAX_UPLOAD_MB))
+DEMO_MAX_UPLOAD_BYTES = DEMO_MAX_UPLOAD_MB * 1024 * 1024
+DEMO_CHAT_LIMIT = max(1, int(os.getenv("DEMO_CHAT_LIMIT", "20")))
+DEMO_CHAT_WINDOW = 3600
+DEMO_AUTH_RATE_LIMIT_MAX = max(1, int(os.getenv("DEMO_AUTH_RATE_LIMIT_MAX", "12")))
 
 def _clean_env(name: str, default: str = "") -> str:
     """Read an environment variable and strip whitespace or accidental quotes."""
@@ -422,11 +440,13 @@ async def protect_session_requests(request: Request, call_next):
             "/api/auth/register",
             "/api/auth/reset-password",
             "/api/auth/change-password",
+            "/api/auth/demo",
         }:
+            limit_max = DEMO_AUTH_RATE_LIMIT_MAX if path == "/api/auth/demo" else _AUTH_RATE_LIMIT_MAX
             allowed, retry_after = _consume_rate_bucket(
                 _RATE_BUCKETS,
                 f"auth:{client_ip}:{path}",
-                _AUTH_RATE_LIMIT_MAX,
+                limit_max,
                 _AUTH_RATE_LIMIT_WINDOW,
             )
             if not allowed:
@@ -514,11 +534,12 @@ async def get_current_user(request: Request) -> dict[str, Any]:
 def set_session_cookie(
     response: Response,
     token: str,
+    max_age: int = SESSION_MAX_AGE,
 ) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
         value=token,
-        max_age=SESSION_MAX_AGE,
+        max_age=max_age,
         httponly=True,
         secure=COOKIE_SECURE,
         samesite=COOKIE_SAMESITE,
@@ -538,13 +559,60 @@ def clear_session_cookie(response: Response) -> None:
 
 def public_user(user: dict[str, Any]) -> dict[str, Any]:
     """Return only safe user fields."""
-
+    role = str(user.get("role") or "user")
     return {
         "id": user["id"],
         "email": user["email"],
         "display_name": user["display_name"],
+        "role": role,
+        "is_demo": role == "demo",
         "created_at": user["created_at"],
     }
+
+
+def _is_demo_user(user: dict[str, Any]) -> bool:
+    return str(user.get("role") or "user") == "demo"
+
+
+def _require_non_demo_user(user: dict[str, Any], action: str = "perform this action") -> None:
+    if _is_demo_user(user):
+        raise HTTPException(
+            status_code=403,
+            detail=f"Demo accounts cannot {action}. Create a free personal account to unlock full access.",
+        )
+
+
+def _enforce_demo_chat_quota(user: dict[str, Any]) -> None:
+    if not _is_demo_user(user):
+        return
+    allowed, retry_after = _consume_rate_bucket(
+        _RATE_BUCKETS,
+        f"demo_chat:{user['id']}",
+        DEMO_CHAT_LIMIT,
+        DEMO_CHAT_WINDOW,
+    )
+    if not allowed:
+        raise HTTPException(
+            status_code=429,
+            detail=(
+                f"Demo session limit reached ({DEMO_CHAT_LIMIT} AI queries per hour). "
+                "Create a free personal account to continue without demo limits."
+            ),
+            headers={"Retry-After": str(retry_after)},
+        )
+
+
+def _is_llm_unavailable_text(text: str) -> bool:
+    lower = (text or "").lower()
+    return (
+        "please set groq_api_key" in lower
+        or "cloud ai streaming error" in lower
+        or "unable to connect to ollama" in lower
+        or "could not connect to ollama" in lower
+        or "ollama is not running" in lower
+        or "groq_api_key is not configured" in lower
+        or "ai generation timed out" in lower
+    )
 
 
 # ============================================================
@@ -660,6 +728,54 @@ async def login(
     }
 
 
+@app.post("/api/auth/demo")
+async def start_demo_session(
+    response: Response,
+) -> dict[str, Any]:
+    """Start an isolated, ephemeral demo session seeded with synthetic sample data."""
+    try:
+        await run_in_threadpool(cleanup_expired_demo_users)
+        user = await run_in_threadpool(create_demo_user, "Demo Visitor")
+        from ragchat.embeddings import LightweightEmbeddingModel, load_embedding_model
+        if load_embedding_model.cache_info().currsize > 0:
+            embedder = await run_in_threadpool(_load_embedder, EMBEDDING_MODEL_NAME)
+        else:
+            embedder = LightweightEmbeddingModel(model_name=EMBEDDING_MODEL_NAME, dim=384)
+        seed_info = await run_in_threadpool(
+            seed_demo_workspace,
+            user["id"],
+            EMBEDDING_MODEL_NAME,
+            embedder,
+        )
+        token, _ = await run_in_threadpool(
+            create_session,
+            user["id"],
+            DEMO_SESSION_HOURS,
+        )
+    except Exception as exc:
+        logger.exception("Demo session creation failed.")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not start demo session. Please try again.",
+        ) from exc
+
+    set_session_cookie(response, token, max_age=DEMO_SESSION_HOURS * 60 * 60)
+    logger.info("Demo session started | user_id=%s", user["id"])
+
+    return {
+        "status": "demo_started",
+        "user": public_user(user),
+        "token": token,
+        "demo_limits": {
+            "session_hours": DEMO_SESSION_HOURS,
+            "max_documents": DEMO_MAX_DOCUMENTS,
+            "max_upload_mb": DEMO_MAX_UPLOAD_MB,
+            "chat_limit_per_hour": DEMO_CHAT_LIMIT,
+        },
+        **seed_info,
+    }
+
+
 @app.post("/api/auth/logout")
 async def logout(
     request: Request,
@@ -702,6 +818,7 @@ async def change_password(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, str]:
     """Change user password after verifying current credentials and revoke other sessions."""
+    _require_non_demo_user(user, "change passwords")
     bearer_token, cookie_token = _extract_auth_tokens(http_request)
     active_token = bearer_token or cookie_token
     try:
@@ -786,6 +903,7 @@ async def update_profile(
     user: dict[str, Any] = Depends(get_current_user),
 ) -> dict[str, Any]:
     """Update user display name."""
+    _require_non_demo_user(user, "modify profile settings")
     try:
         updated = await run_in_threadpool(
             update_user_profile,
@@ -1028,6 +1146,17 @@ async def upload_document(
     async_mode: bool = Query(False, alias="async"),
     user: dict[str, Any] = Depends(get_current_user),
 ) -> Any:
+    is_demo = _is_demo_user(user)
+    if is_demo:
+        existing_docs = await run_in_threadpool(list_documents, user_id=user["id"])
+        if len(existing_docs) >= DEMO_MAX_DOCUMENTS:
+            raise HTTPException(
+                status_code=403,
+                detail=(
+                    f"Demo workspace is limited to {DEMO_MAX_DOCUMENTS} documents. "
+                    "Delete a demo file or create a free account for unlimited uploads."
+                ),
+            )
 
     raw_name = Path(
         (file.filename or "upload.pdf").replace("\\", "/")
@@ -1043,8 +1172,11 @@ async def upload_document(
             detail="Only PDF, Word (.docx), and Text (.txt, .md) files are supported for upload.",
         )
 
+    effective_max_bytes = DEMO_MAX_UPLOAD_BYTES if is_demo else MAX_UPLOAD_BYTES
+    effective_max_mb = DEMO_MAX_UPLOAD_MB if is_demo else MAX_UPLOAD_MB
+
     try:
-        file_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        file_bytes = await file.read(effective_max_bytes + 1)
     finally:
         await file.close()
 
@@ -1054,10 +1186,10 @@ async def upload_document(
             detail="The uploaded file is empty.",
         )
 
-    if len(file_bytes) > MAX_UPLOAD_BYTES:
+    if len(file_bytes) > effective_max_bytes:
         raise HTTPException(
             status_code=413,
-            detail=f"File exceeds maximum upload limit of {MAX_UPLOAD_MB} MB.",
+            detail=f"File exceeds maximum upload limit of {effective_max_mb} MB.",
         )
 
     if ext == ".pdf" and not file_bytes.startswith(b"%PDF-"):
@@ -1407,6 +1539,7 @@ async def chat(
         )
 
     user_id = user["id"]
+    _enforce_demo_chat_quota(user)
 
     logger.info(
         "Chat request started | user_id=%s | question=%s | "
@@ -1674,14 +1807,24 @@ async def chat(
             len(sources),
         )
 
-        answer = await run_in_threadpool(
-            generate_answer,
-            question=question,
-            sources=sources,
-            base_url=OLLAMA_BASE_URL,
-            model_name=OLLAMA_MODEL_NAME,
-            history=conversation_history,
-        )
+        try:
+            answer = await run_in_threadpool(
+                generate_answer,
+                question=question,
+                sources=sources,
+                base_url=OLLAMA_BASE_URL,
+                model_name=OLLAMA_MODEL_NAME,
+                history=conversation_history,
+            )
+        except Exception as llm_exc:
+            if _is_demo_user(user):
+                logger.info("Demo chat falling back to simulated AI response: %s", llm_exc)
+                answer = build_simulated_demo_answer(question, sources)
+            else:
+                raise
+
+        if _is_demo_user(user) and _is_llm_unavailable_text(answer):
+            answer = build_simulated_demo_answer(question, sources)
 
         generation_time = time.perf_counter() - generation_started
 
@@ -1761,6 +1904,7 @@ async def chat_stream(
         )
 
     user_id = user["id"]
+    _enforce_demo_chat_quota(user)
 
     logger.info(
         "Chat stream request started | user_id=%s | question=%s | "
@@ -1979,7 +2123,14 @@ async def chat_stream(
                 history=conversation_history,
             ):
                 accumulated.append(token)
-                yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+                if not (_is_demo_user(user) and _is_llm_unavailable_text("".join(accumulated))):
+                    yield f"data: {json.dumps({'type': 'token', 'token': token})}\n\n"
+
+            raw_answer = "".join(accumulated)
+            if _is_demo_user(user) and (not raw_answer.strip() or _is_llm_unavailable_text(raw_answer)):
+                simulated = build_simulated_demo_answer(question, clean_sources)
+                accumulated = [simulated]
+                yield f"data: {json.dumps({'type': 'token', 'token': simulated})}\n\n"
 
             full_answer = strip_trailing_references("".join(accumulated)).strip()
             clean_ans = full_answer.lower()

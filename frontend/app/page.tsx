@@ -16,6 +16,8 @@ import type {
   KeyboardEvent,
 } from "react";
 
+import { startDemoSession } from "./demoAuth";
+
 const API = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
 ).replace(/\/$/, "");
@@ -40,6 +42,8 @@ type User = {
   id: string;
   email: string;
   display_name: string;
+  role?: "user" | "demo";
+  is_demo?: boolean;
   created_at?: string;
 };
 
@@ -1311,6 +1315,7 @@ export default function HomePage() {
   const [authChecking, setAuthChecking] = useState(true);
   const [slowAuthLoad, setSlowAuthLoad] = useState(false);
   const [authError, setAuthError] = useState("");
+  const [demoSwitching, setDemoSwitching] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [exportMenuOpen, setExportMenuOpen] = useState(false);
 
@@ -2125,11 +2130,14 @@ export default function HomePage() {
   }, [redirectToLogin, refresh]);
 
   // LOGOUT
-  async function logout() {
+  async function logout(redirectTarget = "/login") {
     try {
       await authFetch(API + "/api/auth/logout", {
         method: "POST",
       });
+    } catch {
+      // Proceed with local cleanup even if backend is unreachable
+    } finally {
       if (typeof window !== "undefined") {
         localStorage.removeItem("findexflow_token");
         localStorage.removeItem("findexflow_user_cache");
@@ -2137,15 +2145,7 @@ export default function HomePage() {
         localStorage.removeItem("findexflow_convs_cache");
       }
       setUser(null);
-      window.location.replace("/login");
-    } catch (e) {
-      if (typeof window !== "undefined") {
-        localStorage.removeItem("findexflow_token");
-        localStorage.removeItem("findexflow_user_cache");
-        localStorage.removeItem("findexflow_docs_cache");
-        localStorage.removeItem("findexflow_convs_cache");
-      }
-      setError(e instanceof Error ? e.message : "Failed to sign out.");
+      window.location.replace(redirectTarget);
     }
   }
 
@@ -2850,11 +2850,31 @@ export default function HomePage() {
           </div>
           <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--navy-dark)" }}>FindexFlow</h2>
           <p style={{ color: "#dc2626", fontSize: 13, margin: "12px 0 16px", lineHeight: 1.5 }}>{authError || "Session expired."}</p>
-          <button onClick={() => window.location.reload()} className="btn-primary" style={{ margin: "0 auto" }}>Try again</button>
+          <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
+            <button onClick={() => window.location.reload()} className="btn-primary">Try again</button>
+            <button
+              type="button"
+              className="btn-secondary"
+              disabled={demoSwitching}
+              onClick={async () => {
+                setDemoSwitching(true);
+                try {
+                  await startDemoSession();
+                } catch (err) {
+                  setAuthError(err instanceof Error ? err.message : "Unable to start demo.");
+                  setDemoSwitching(false);
+                }
+              }}
+            >
+              {demoSwitching ? "Starting Demo..." : "Try Live Demo"}
+            </button>
+          </div>
         </div>
       </div>
     );
   }
+
+  const isDemoUser = Boolean(user?.is_demo || user?.role === "demo");
 
   const filteredDocs = docs
     .filter((d) => {
@@ -3144,8 +3164,13 @@ export default function HomePage() {
               {user.display_name?.charAt(0)?.toUpperCase() || "A"}
             </div>
             <div className="user-details">
-              <span className="user-name">{user.display_name || "User"}</span>
-              <span className="user-email">{user.email}</span>
+              <span className="user-name">
+                {user.display_name || "User"}
+                {isDemoUser && <span className="sidebar-demo-pill">Demo</span>}
+              </span>
+              <span className="user-email">
+                {isDemoUser ? "Isolated Sandbox Session" : user.email}
+              </span>
             </div>
             <button
               type="button"
@@ -3175,21 +3200,56 @@ export default function HomePage() {
                   </svg>
                   <span>Profile & Account</span>
                 </button>
-                <button
-                  type="button"
-                  className="logout-danger-btn"
-                  onClick={() => {
-                    setUserMenuOpen(false);
-                    void logout();
-                  }}
-                >
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-                    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
-                    <polyline points="16 17 21 12 16 7" />
-                    <line x1="21" y1="12" x2="9" y2="12" />
-                  </svg>
-                  <span>Log out</span>
-                </button>
+                {isDemoUser ? (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        void logout("/login?mode=register");
+                      }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2" />
+                        <circle cx="8.5" cy="7" r="4" />
+                        <line x1="20" y1="8" x2="20" y2="14" />
+                        <line x1="23" y1="11" x2="17" y2="11" />
+                      </svg>
+                      <span>Create Account</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="logout-danger-btn"
+                      onClick={() => {
+                        setUserMenuOpen(false);
+                        void logout("/login");
+                      }}
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                        <polyline points="16 17 21 12 16 7" />
+                        <line x1="21" y1="12" x2="9" y2="12" />
+                      </svg>
+                      <span>Exit Demo</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    className="logout-danger-btn"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      void logout("/login");
+                    }}
+                  >
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" />
+                      <polyline points="16 17 21 12 16 7" />
+                      <line x1="21" y1="12" x2="9" y2="12" />
+                    </svg>
+                    <span>Log out</span>
+                  </button>
+                )}
               </div>
             )}
           </div>
@@ -3254,6 +3314,32 @@ export default function HomePage() {
           </div>
 
           <div className="top-navbar-actions">
+            {isDemoUser && (
+              <div className="demo-topbar-controls">
+                <span
+                  className="demo-mode-badge"
+                  title="You are exploring an isolated, temporary Demo Mode sandbox"
+                >
+                  <span className="demo-mode-dot" aria-hidden="true" />
+                  <span>Demo Mode</span>
+                </span>
+                <button
+                  type="button"
+                  className="demo-create-btn"
+                  onClick={() => void logout("/login?mode=register")}
+                >
+                  Create Account
+                </button>
+                <button
+                  type="button"
+                  className="demo-exit-btn"
+                  onClick={() => void logout("/login")}
+                >
+                  Exit Demo
+                </button>
+              </div>
+            )}
+
             <button
               type="button"
               className="nav-icon-btn theme-toggle-btn"
@@ -4738,6 +4824,22 @@ export default function HomePage() {
                       </div>
                     )}
 
+                    {isDemoUser ? (
+                      <div className="settings-demo-notice">
+                        <p>
+                          Security settings and password management are disabled in{" "}
+                          <strong>Demo Mode</strong>. Create a free personal account to
+                          save your own documents and manage security.
+                        </p>
+                        <button
+                          type="button"
+                          className="settings-btn-save"
+                          onClick={() => void logout("/login?mode=register")}
+                        >
+                          Create Personal Account
+                        </button>
+                      </div>
+                    ) : (
                     <form onSubmit={handlePasswordChange}>
                       <div className="settings-field">
                         <label className="settings-label">Current Password</label>
@@ -4865,6 +4967,7 @@ export default function HomePage() {
                         </button>
                       </div>
                     </form>
+                    )}
                   </div>
 
                   <div className="settings-card" style={{ borderLeft: "4px solid #f59e0b" }}>

@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import type { FormEvent } from "react";
+import { startDemoSession } from "../demoAuth";
 
 const API = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
@@ -24,6 +25,7 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [demoLoading, setDemoLoading] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [storageWarning, setStorageWarning] = useState("");
@@ -32,6 +34,10 @@ export default function LoginPage() {
 
   useEffect(() => {
     if (typeof window !== "undefined") {
+      const urlMode = new URLSearchParams(window.location.search).get("mode");
+      if (urlMode === "register" || urlMode === "login") {
+        setMode(urlMode);
+      }
       const savedEmail = localStorage.getItem("findexflow_remember_email");
       if (savedEmail) {
         setEmail(savedEmail);
@@ -65,6 +71,22 @@ export default function LoginPage() {
 
     return () => controller.abort();
   }, []);
+
+  async function handleDemoLogin() {
+    setError("");
+    setNotice("");
+    setDemoLoading(true);
+    try {
+      await startDemoSession();
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Unable to start live demo. Please check your connection and try again."
+      );
+      setDemoLoading(false);
+    }
+  }
 
   function toggleTheme() {
     const nextTheme = theme === "light" ? "dark" : "light";
@@ -699,11 +721,11 @@ export default function LoginPage() {
           <button
             type="submit"
             className="login-submit-btn"
-            disabled={loading}
+            disabled={loading || demoLoading}
             style={{
               ...styles.submit,
               background: isDark ? "#2563eb" : "#0c2340",
-              opacity: loading ? 0.65 : 1,
+              opacity: loading || demoLoading ? 0.65 : 1,
             }}
           >
             {loading
@@ -715,6 +737,74 @@ export default function LoginPage() {
                 : "Reset Password"}
           </button>
         </form>
+
+        <div
+          style={{
+            display: "flex",
+            alignItems: "center",
+            gap: "12px",
+            margin: "20px 0 16px",
+            color: isDark ? "#64748b" : "#94a3b8",
+            fontSize: "12px",
+            fontWeight: 500,
+          }}
+        >
+          <span style={{ flex: 1, height: "1px", background: isDark ? "#24344d" : "#e2e8f0" }} />
+          <span>or explore instantly</span>
+          <span style={{ flex: 1, height: "1px", background: isDark ? "#24344d" : "#e2e8f0" }} />
+        </div>
+
+        <button
+          type="button"
+          className="login-demo-btn"
+          disabled={loading || demoLoading}
+          onClick={() => {
+            void handleDemoLogin();
+          }}
+          style={{
+            width: "100%",
+            padding: "12px 16px",
+            borderRadius: "10px",
+            border: `1.5px solid ${isDark ? "#2563eb" : "#0c2340"}`,
+            background: isDark ? "rgba(37, 99, 235, 0.14)" : "rgba(12, 35, 64, 0.05)",
+            color: isDark ? "#93c5fd" : "#0c2340",
+            fontSize: "14px",
+            fontWeight: 600,
+            cursor: loading || demoLoading ? "not-allowed" : "pointer",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            gap: "8px",
+            transition: "all 0.16s ease",
+            opacity: loading || demoLoading ? 0.65 : 1,
+          }}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+          >
+            <polygon points="5 3 19 12 5 21 5 3" />
+          </svg>
+          <span>{demoLoading ? "Starting Live Demo..." : "Try Live Demo"}</span>
+        </button>
+        <p
+          style={{
+            textAlign: "center",
+            fontSize: "12px",
+            marginTop: "8px",
+            marginBottom: 0,
+            color: isDark ? "#94a3b8" : "#64748b",
+          }}
+        >
+          Instant sandbox with sample documents — no signup required.
+        </p>
 
         <p className="login-footer" style={{ ...styles.footer, color: isDark ? "#64748b" : "#92979c" }}>
           Your account and documents are private to you.
