@@ -95,6 +95,7 @@ def _retrieve_docs(*args, **kwargs):
     return retrieve(*args, **kwargs)
 from ragchat.demo_seed import (
     build_simulated_demo_answer,
+    get_public_preview_payload,
     seed_demo_workspace,
 )
 from ragchat.storage import (
@@ -970,6 +971,12 @@ async def favicon() -> Response:
 _last_health_check_time: float = 0.0
 _last_health_check_result: dict[str, Any] = {}
 HEALTH_CHECK_TTL_SECONDS: float = 10.0
+
+
+@app.get("/api/preview")
+async def public_preview() -> dict[str, Any]:
+    """Return read-only synthetic workspace data for unauthenticated Guest Preview Mode."""
+    return get_public_preview_payload()
 
 
 @app.get("/api/health")

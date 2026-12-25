@@ -169,6 +169,18 @@ def run_demo_tests():
             assert real_me.json()["user"]["email"] == "realowner@example.com"
             print("8. Existing real-user authentication intact: PASS")
 
+            # 9. Verify public GET /api/preview works without auth and exposes no real user data
+            anon_client = TestClient(backend_main.app)
+            prev_res = anon_client.get("/api/preview")
+            assert prev_res.status_code == 200, prev_res.text
+            prev_data = prev_res.json()
+            assert prev_data["preview"] is True
+            assert len(prev_data["documents"]) == 3
+            assert len(prev_data["conversations"]) == 2
+            assert all(d["filename"] != "secret_real_doc.txt" for d in prev_data["documents"])
+            assert "preview-conv-1" in prev_data["conversation_details"]
+            print("9. Public /api/preview endpoint & data isolation: PASS")
+
             print("\nALL DEMO MODE TESTS PASSED SUCCESSFULLY!")
         finally:
             storage.DATA_DIR = orig_data_dir

@@ -17,6 +17,13 @@ import type {
 } from "react";
 
 import { startDemoSession } from "./demoAuth";
+import { AuthProvider, useAuth } from "./context/AuthContext";
+import type { ModalAuthUser } from "./components/LoginModal";
+import {
+  FALLBACK_PREVIEW_DATA,
+  fetchPreviewWorkspaceData,
+} from "./previewData";
+import type { PreviewConversationDetail } from "./previewData";
 
 const API = (
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000"
@@ -1311,7 +1318,59 @@ function generateChatPdfHtml({
 }
 
 export default function HomePage() {
-  const [user, setUser] = useState<User | null>(null);
+  const [theme, setTheme] = useState<"light" | "dark">("light");
+  const authCompleteRef = useRef<
+    ((authedUser: ModalAuthUser, pendingAction?: (() => void) | null) => void) | null
+  >(null);
+
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const savedTheme = localStorage.getItem("findexflow_theme");
+      if (savedTheme === "dark" || savedTheme === "light") {
+        setTheme(savedTheme);
+        document.documentElement.setAttribute("data-theme", savedTheme);
+      } else if (
+        window.matchMedia &&
+        window.matchMedia("(prefers-color-scheme: dark)").matches
+      ) {
+        setTheme("dark");
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    }
+  }, []);
+
+  return (
+    <AuthProvider
+      apiBase={API}
+      theme={theme}
+      onAuthComplete={(authedUser, pendingAction) => {
+        authCompleteRef.current?.(authedUser, pendingAction);
+      }}
+    >
+      <WorkspaceContent
+        theme={theme}
+        setTheme={setTheme}
+        authCompleteRef={authCompleteRef}
+      />
+    </AuthProvider>
+  );
+}
+
+function WorkspaceContent({
+  theme,
+  setTheme,
+  authCompleteRef,
+}: {
+  theme: "light" | "dark";
+  setTheme: (next: "light" | "dark") => void;
+  authCompleteRef: React.MutableRefObject<
+    ((authedUser: ModalAuthUser, pendingAction?: (() => void) | null) => void) | null
+  >;
+}) {
+  const { user, setUser, isGuest, openLoginModal, requireAuth } = useAuth();
+  const [previewDetails, setPreviewDetails] = useState<
+    Record<string, PreviewConversationDetail>
+  >(FALLBACK_PREVIEW_DATA.conversation_details);
   const [authChecking, setAuthChecking] = useState(true);
   const [slowAuthLoad, setSlowAuthLoad] = useState(false);
   const [authError, setAuthError] = useState("");
@@ -1378,7 +1437,6 @@ export default function HomePage() {
   const [insightsOpen, setInsightsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsTab, setSettingsTab] = useState<"security" | "profile" | "appearance" | "rag" | "data">("security");
-  const [theme, setTheme] = useState<"light" | "dark">("light");
 
   // Password change state
   const [currentPassword, setCurrentPassword] = useState("");
@@ -1440,13 +1498,21 @@ export default function HomePage() {
   }
 
   function openUserProfile() {
-    if (user?.display_name) {
-      setProfileName(user.display_name);
-    }
-    setProfileSuccess("");
-    setProfileError("");
-    setSettingsTab("profile");
-    setSettingsOpen(true);
+    requireAuth("Sign in to access your account and profile settings.", () => {
+      if (user?.display_name) {
+        setProfileName(user.display_name);
+      }
+      setProfileSuccess("");
+      setProfileError("");
+      setSettingsTab("profile");
+      setSettingsOpen(true);
+    });
+  }
+
+  function triggerUpload() {
+    requireAuth("Sign in to upload your documents.", () => {
+      inputRef.current?.click();
+    });
   }
 
   const inputRef = useRef<HTMLInputElement>(null);
@@ -1568,20 +1634,6 @@ export default function HomePage() {
     }
   }
 
-  // LOAD THEME PREFERENCE (LIGHT / DARK)
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      const savedTheme = localStorage.getItem("findexflow_theme");
-      if (savedTheme === "dark" || savedTheme === "light") {
-        setTheme(savedTheme);
-        document.documentElement.setAttribute("data-theme", savedTheme);
-      } else if (window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches) {
-        setTheme("dark");
-        document.documentElement.setAttribute("data-theme", "dark");
-      }
-    }
-  }, []);
-
   function toggleTheme(targetTheme?: "light" | "dark") {
     const nextTheme = targetTheme || (theme === "light" ? "dark" : "light");
     setTheme(nextTheme);
@@ -1642,15 +1694,40 @@ export default function HomePage() {
     };
   }, []);
 
-  const redirectToLogin = useCallback(() => {
-    if (typeof window !== "undefined") {
-      localStorage.removeItem("findexflow_token");
-      localStorage.removeItem("findexflow_user_cache");
-      localStorage.removeItem("findexflow_docs_cache");
-      localStorage.removeItem("findexflow_convs_cache");
-    }
-    window.location.replace("/login");
-  }, []);
+  const enterGuestPreviewMode = useCallback(async () => {
+    setUser(null);
+    setDocs(FALLBACK_PREVIEW_DATA.documents);
+    setConversations(FALLBACK_PREVIEW_DATA.conversations);
+    setPreviewDetails(FALLBACK_PREVIEW_DATA.conversation_details);
+    setSelectedDocIds([]);
+    setActiveConversationId(null);
+    setMessages([]);
+    setViewMode("dashboard");
+    setAuthChecking(false);
+
+    const livePreview = await fetchPreviewWorkspaceData(API);
+    setDocs(livePreview.documents);
+    setConversations(livePreview.conversations);
+    setPreviewDetails(livePreview.conversation_details);
+  }, [setUser]);
+
+  const redirectToLogin = useCallback(
+    (reason = "Your session expired. Please sign in to continue.") => {
+      const hadToken =
+        typeof window !== "undefined" && Boolean(localStorage.getItem("findexflow_token"));
+      if (typeof window !== "undefined") {
+        localStorage.removeItem("findexflow_token");
+        localStorage.removeItem("findexflow_user_cache");
+        localStorage.removeItem("findexflow_docs_cache");
+        localStorage.removeItem("findexflow_convs_cache");
+      }
+      void enterGuestPreviewMode();
+      if (hadToken) {
+        openLoginModal({ mode: "login", reason });
+      }
+    },
+    [enterGuestPreviewMode, openLoginModal]
+  );
 
   // LOAD CONVERSATIONS
   async function loadConversations() {
@@ -1726,6 +1803,17 @@ export default function HomePage() {
   }
 
   async function startNewChat() {
+    if (
+      !requireAuth("Sign in to start a new conversation.", () => {
+        void startNewChatInternal();
+      })
+    ) {
+      return;
+    }
+    await startNewChatInternal();
+  }
+
+  async function startNewChatInternal() {
     setError("");
     setNotice("");
     setQuestion("");
@@ -1744,6 +1832,24 @@ export default function HomePage() {
     setViewMode("chat");
     setActiveTab("conversations");
     setMobileMenuOpen(false);
+
+    if (isGuest || id.startsWith("preview-conv-")) {
+      const detail = previewDetails[id];
+      if (detail) {
+        setActiveConversationId(id);
+        setMessages(
+          detail.messages.map((message) => ({
+            role: message.role,
+            content: message.content,
+            sources: isAnswerNotFound(message.content) ? [] : (message.sources || []),
+            created_at: message.created_at,
+          }))
+        );
+      } else {
+        setError("Preview conversation not found.");
+      }
+      return;
+    }
 
     try {
       const response = await authFetch(
@@ -1774,6 +1880,17 @@ export default function HomePage() {
   }
 
   async function removeConversation(id: string) {
+    if (
+      !requireAuth("Sign in to delete conversations.", () => {
+        void removeConversationInternal(id);
+      })
+    ) {
+      return;
+    }
+    await removeConversationInternal(id);
+  }
+
+  async function removeConversationInternal(id: string) {
     const confirmed = window.confirm("Are you sure you want to delete this conversation?");
     if (!confirmed) return;
 
@@ -1808,6 +1925,14 @@ export default function HomePage() {
 
   // RENAME CONVERSATION
   async function handleRenameConversation(id: string, newTitle: string) {
+    if (isGuest) {
+      setEditingConvId(null);
+      openLoginModal({
+        mode: "login",
+        reason: "Sign in to rename conversations.",
+      });
+      return;
+    }
     const trimmed = newTitle.trim();
     if (!trimmed) {
       setEditingConvId(null);
@@ -1844,6 +1969,17 @@ export default function HomePage() {
 
   // EXPORT CHAT AS PDF (.pdf)
   function exportChatAsPDF() {
+    if (
+      !requireAuth("Sign in to export your conversation as PDF.", () => {
+        exportChatAsPDFInternal();
+      })
+    ) {
+      return;
+    }
+    exportChatAsPDFInternal();
+  }
+
+  function exportChatAsPDFInternal() {
     if (!messages.length) return;
     const activeConv = conversations.find((c) => c.id === activeConversationId);
     const title = activeConv?.title || "Conversation";
@@ -1934,6 +2070,17 @@ export default function HomePage() {
 
   // EXPORT CHAT AS MARKDOWN (.md)
   function exportChatAsMarkdown() {
+    if (
+      !requireAuth("Sign in to export your conversation as Markdown.", () => {
+        exportChatAsMarkdownInternal();
+      })
+    ) {
+      return;
+    }
+    exportChatAsMarkdownInternal();
+  }
+
+  function exportChatAsMarkdownInternal() {
     if (!messages.length) return;
     const activeConv = conversations.find((c) => c.id === activeConversationId);
     const title = activeConv?.title || "Conversation";
@@ -2019,7 +2166,7 @@ export default function HomePage() {
     }
   }, [redirectToLogin]);
 
-  // VERIFY SESSION (instant hydration for returning sessions + parallel startup requests)
+  // VERIFY SESSION (instant hydration for returning sessions, or Guest Preview Mode)
   useEffect(() => {
     let active = true;
     let hasOptimisticUser = false;
@@ -2070,6 +2217,12 @@ export default function HomePage() {
         hasOptimisticUser = true;
         setUser(initialUser);
         setAuthChecking(false);
+      } else {
+        // Immediately render Guest Preview Mode without blocking on network
+        setDocs(FALLBACK_PREVIEW_DATA.documents);
+        setConversations(FALLBACK_PREVIEW_DATA.conversations);
+        setPreviewDetails(FALLBACK_PREVIEW_DATA.conversation_details);
+        setAuthChecking(false);
       }
     }
 
@@ -2084,19 +2237,26 @@ export default function HomePage() {
           cache: "no-store",
         });
 
-        // Start data fetches in parallel so warm loads finish in 1 roundtrip instead of 2
-        const dataPromise = Promise.all([refresh(), loadConversations()]);
+        const hasToken =
+          typeof window !== "undefined" && Boolean(localStorage.getItem("findexflow_token"));
+        const dataPromise = hasToken ? Promise.all([refresh(), loadConversations()]) : null;
         const response = await authPromise;
 
         if (!active) return;
         if (response.status === 401) {
-          redirectToLogin();
+          if (typeof window !== "undefined") {
+            localStorage.removeItem("findexflow_token");
+            localStorage.removeItem("findexflow_user_cache");
+            localStorage.removeItem("findexflow_docs_cache");
+            localStorage.removeItem("findexflow_convs_cache");
+          }
+          await enterGuestPreviewMode();
           return;
         }
 
         const data = await response.json();
         if (!data.authenticated || !data.user) {
-          redirectToLogin();
+          await enterGuestPreviewMode();
           return;
         }
 
@@ -2110,12 +2270,15 @@ export default function HomePage() {
           }
         }
         setAuthChecking(false);
-        await dataPromise;
+        if (dataPromise) {
+          await dataPromise;
+        } else {
+          await Promise.all([refresh(), loadConversations()]);
+        }
       } catch {
         if (!active) return;
         if (!hasOptimisticUser) {
-          setAuthError("Unable to connect to backend server. Please check your connection and reload the page.");
-          setAuthChecking(false);
+          await enterGuestPreviewMode();
         }
       } finally {
         window.clearTimeout(slowTimer);
@@ -2127,10 +2290,26 @@ export default function HomePage() {
       active = false;
       window.clearTimeout(slowTimer);
     };
-  }, [redirectToLogin, refresh]);
+  }, [enterGuestPreviewMode, refresh, setUser]);
 
-  // LOGOUT
-  async function logout(redirectTarget = "/login") {
+  // Handle post-authentication hydration when signing in via LoginModal
+  useEffect(() => {
+    authCompleteRef.current = (_authedUser, pendingAction) => {
+      setError("");
+      setAuthError("");
+      setMessages([]);
+      setActiveConversationId(null);
+      setViewMode("dashboard");
+      void Promise.all([refresh(), loadConversations()]).then(() => {
+        if (pendingAction) {
+          pendingAction();
+        }
+      });
+    };
+  });
+
+  // LOGOUT (returns to Guest Preview Mode unless an explicit target path is given)
+  async function logout(redirectTarget?: string) {
     try {
       await authFetch(API + "/api/auth/logout", {
         method: "POST",
@@ -2144,8 +2323,14 @@ export default function HomePage() {
         localStorage.removeItem("findexflow_docs_cache");
         localStorage.removeItem("findexflow_convs_cache");
       }
-      setUser(null);
-      window.location.replace(redirectTarget);
+      if (redirectTarget) {
+        setUser(null);
+        window.location.replace(redirectTarget);
+      } else {
+        resetChatUiState();
+        await enterGuestPreviewMode();
+        setNotice("Signed out. Exploring in Guest Preview Mode.");
+      }
     }
   }
 
@@ -2275,6 +2460,17 @@ export default function HomePage() {
 
   // DELETE DOC
   async function removeDoc(doc: Doc) {
+    if (
+      !requireAuth("Sign in to manage or delete documents.", () => {
+        void removeDocInternal(doc);
+      })
+    ) {
+      return;
+    }
+    await removeDocInternal(doc);
+  }
+
+  async function removeDocInternal(doc: Doc) {
     const confirmed = window.confirm(`Are you sure you want to remove "${doc.filename}" from the library?`);
     if (!confirmed) return;
 
@@ -2558,6 +2754,17 @@ export default function HomePage() {
 
   // CLEAR ALL CONVERSATIONS
   async function handleClearAllConversations() {
+    if (
+      !requireAuth("Sign in to clear conversations.", () => {
+        void handleClearAllConversationsInternal();
+      })
+    ) {
+      return;
+    }
+    await handleClearAllConversationsInternal();
+  }
+
+  async function handleClearAllConversationsInternal() {
     const confirmed = window.confirm("Are you sure you want to permanently delete all conversations? This action cannot be undone.");
     if (!confirmed) return;
 
@@ -2588,6 +2795,17 @@ export default function HomePage() {
 
   // CLEAR ALL DOCUMENTS
   async function handleClearAllDocuments() {
+    if (
+      !requireAuth("Sign in to clear your document library.", () => {
+        void handleClearAllDocumentsInternal();
+      })
+    ) {
+      return;
+    }
+    await handleClearAllDocumentsInternal();
+  }
+
+  async function handleClearAllDocumentsInternal() {
     const confirmed = window.confirm("Are you sure you want to permanently delete all uploaded documents? All text chunks and embeddings will be removed.");
     if (!confirmed) return;
 
@@ -2618,7 +2836,20 @@ export default function HomePage() {
     const text = (overrideText !== undefined ? overrideText : question).trim();
     if (!text || loading) return;
 
-    if (overrideText === undefined) {
+    if (
+      !requireAuth("Sign in to run an AI analysis on your documents.", () => {
+        void sendQuestionInternal(text, overrideText === undefined);
+      })
+    ) {
+      return;
+    }
+    await sendQuestionInternal(text, overrideText === undefined);
+  }
+
+  async function sendQuestionInternal(text: string, clearInput: boolean) {
+    if (!text || loading) return;
+
+    if (clearInput) {
       setQuestion("");
     }
     setError("");
@@ -2805,6 +3036,13 @@ export default function HomePage() {
     event.preventDefault();
     dragCounterRef.current = 0;
     setIsDraggingFile(false);
+    if (isGuest) {
+      openLoginModal({
+        mode: "login",
+        reason: "Sign in to upload your documents.",
+      });
+      return;
+    }
     if (event.dataTransfer?.files?.length) {
       void uploadFiles(event.dataTransfer.files);
     }
@@ -2836,39 +3074,6 @@ export default function HomePage() {
               <span>.</span>
             </span>
           </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (authError || !user) {
-    return (
-      <div style={{ minHeight: "100vh", display: "flex", alignItems: "center", justifyContent: "center", padding: 24, background: "var(--bg-page)" }}>
-        <div style={{ maxWidth: 400, width: "100%", background: "var(--bg-card)", padding: 28, borderRadius: 18, border: "1px solid var(--border-card)", boxShadow: "var(--shadow-md)", textAlign: "center" }}>
-          <div style={{ width: 52, height: 52, borderRadius: 14, background: "#ffffff", display: "inline-flex", alignItems: "center", justifyContent: "center", margin: "0 auto 12px", boxShadow: "0 4px 14px rgba(0, 0, 0, 0.12)", border: "1.5px solid rgba(13, 33, 55, 0.12)", padding: 6 }}>
-            <img src="/logo.png" alt="FindexFlow" style={{ width: "100%", height: "100%", objectFit: "contain" }} />
-          </div>
-          <h2 style={{ fontSize: 18, fontWeight: 600, color: "var(--navy-dark)" }}>FindexFlow</h2>
-          <p style={{ color: "#dc2626", fontSize: 13, margin: "12px 0 16px", lineHeight: 1.5 }}>{authError || "Session expired."}</p>
-          <div style={{ display: "flex", gap: 10, justifyContent: "center", flexWrap: "wrap" }}>
-            <button onClick={() => window.location.reload()} className="btn-primary">Try again</button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={demoSwitching}
-              onClick={async () => {
-                setDemoSwitching(true);
-                try {
-                  await startDemoSession();
-                } catch (err) {
-                  setAuthError(err instanceof Error ? err.message : "Unable to start demo.");
-                  setDemoSwitching(false);
-                }
-              }}
-            >
-              {demoSwitching ? "Starting Demo..." : "Try Live Demo"}
-            </button>
-          </div>
         </div>
       </div>
     );
@@ -3034,14 +3239,16 @@ export default function HomePage() {
             type="button"
             className={"nav-item " + (activeTab === "settings" ? "nav-item-active" : "")}
             onClick={() => {
-              setActiveTab("settings");
-              setSettingsOpen(true);
-              setMobileMenuOpen(false);
-              setPasswordSuccess("");
-              setPasswordError("");
-              setProfileSuccess("");
-              setProfileError("");
-              if (user) setProfileName(user.display_name || "");
+              requireAuth("Sign in to access your account and workspace settings.", () => {
+                setActiveTab("settings");
+                setSettingsOpen(true);
+                setMobileMenuOpen(false);
+                setPasswordSuccess("");
+                setPasswordError("");
+                setProfileSuccess("");
+                setProfileError("");
+                if (user) setProfileName(user.display_name || "");
+              });
             }}
           >
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor">
@@ -3103,8 +3310,10 @@ export default function HomePage() {
                   aria-label="Rename chat"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setEditingConvId(conv.id);
-                    setEditingConvTitle(conv.title || "");
+                    requireAuth("Sign in to rename conversations.", () => {
+                      setEditingConvId(conv.id);
+                      setEditingConvTitle(conv.title || "");
+                    });
                   }}
                 >
                   <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
@@ -3158,18 +3367,23 @@ export default function HomePage() {
           <div
             className="user-profile-row"
             onClick={openUserProfile}
-            title="Open Profile & Account"
+            title={isGuest ? "Sign in or create an account" : "Open Profile & Account"}
           >
             <div className="user-avatar">
-              {user.display_name?.charAt(0)?.toUpperCase() || "A"}
+              {isGuest ? "G" : user?.display_name?.charAt(0)?.toUpperCase() || "A"}
             </div>
             <div className="user-details">
               <span className="user-name">
-                {user.display_name || "User"}
+                {isGuest ? "Guest Visitor" : user?.display_name || "User"}
+                {isGuest && <span className="sidebar-demo-pill">Preview</span>}
                 {isDemoUser && <span className="sidebar-demo-pill">Demo</span>}
               </span>
               <span className="user-email">
-                {isDemoUser ? "Isolated Sandbox Session" : user.email}
+                {isGuest
+                  ? "Read-only sample workspace"
+                  : isDemoUser
+                  ? "Isolated Sandbox Session"
+                  : user?.email}
               </span>
             </div>
             <button
@@ -3177,7 +3391,11 @@ export default function HomePage() {
               className="user-menu-btn"
               onClick={(e) => {
                 e.stopPropagation();
-                setUserMenuOpen((prev) => !prev);
+                if (isGuest) {
+                  openLoginModal({ mode: "login" });
+                } else {
+                  setUserMenuOpen((prev) => !prev);
+                }
               }}
               aria-label="User menu"
               title="More options"
@@ -3185,7 +3403,7 @@ export default function HomePage() {
               ⋮
             </button>
 
-            {userMenuOpen && (
+            {userMenuOpen && !isGuest && (
               <div className="logout-dropdown" onClick={(e) => e.stopPropagation()}>
                 <button
                   type="button"
@@ -3314,6 +3532,32 @@ export default function HomePage() {
           </div>
 
           <div className="top-navbar-actions">
+            {isGuest && (
+              <div className="demo-topbar-controls">
+                <span
+                  className="demo-mode-badge"
+                  title="You are exploring FindexFlow in Guest Preview Mode with synthetic sample data"
+                >
+                  <span className="demo-mode-dot" aria-hidden="true" />
+                  <span>Preview Mode</span>
+                </span>
+                <button
+                  type="button"
+                  className="demo-exit-btn"
+                  onClick={() => openLoginModal({ mode: "login" })}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  className="demo-create-btn"
+                  onClick={() => openLoginModal({ mode: "register" })}
+                >
+                  Create Account
+                </button>
+              </div>
+            )}
+
             {isDemoUser && (
               <div className="demo-topbar-controls">
                 <span
@@ -3379,20 +3623,22 @@ export default function HomePage() {
               <span className="bell-badge" />
             </button>
 
-            <div
-              className="user-avatar top-navbar-avatar"
-              title="Open Profile & Account"
-              onClick={openUserProfile}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  openUserProfile();
-                }
-              }}
-            >
-              {user.display_name?.charAt(0)?.toUpperCase() || "A"}
-            </div>
+            {!isGuest && (
+              <div
+                className="user-avatar top-navbar-avatar"
+                title="Open Profile & Account"
+                onClick={openUserProfile}
+                role="button"
+                tabIndex={0}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    openUserProfile();
+                  }
+                }}
+              >
+                {user?.display_name?.charAt(0)?.toUpperCase() || "A"}
+              </div>
+            )}
           </div>
         </header>
 
@@ -3420,7 +3666,7 @@ export default function HomePage() {
                     <button
                       type="button"
                       className="btn-primary"
-                      onClick={() => inputRef.current?.click()}
+                      onClick={triggerUpload}
                       disabled={uploading}
                     >
                       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
@@ -3648,7 +3894,7 @@ export default function HomePage() {
                   <div className="quick-actions-grid">
                     <div
                       className="action-tile action-tile-upload"
-                      onClick={() => inputRef.current?.click()}
+                      onClick={triggerUpload}
                     >
                       <div className="action-tile-icon">
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
@@ -4222,7 +4468,7 @@ export default function HomePage() {
                   type="button"
                   className="composer-action-icon-btn"
                   title="Attach Document"
-                  onClick={() => inputRef.current?.click()}
+                  onClick={triggerUpload}
                   disabled={uploading}
                   aria-label="Attach Document"
                 >
@@ -4435,7 +4681,7 @@ export default function HomePage() {
                     type="button"
                     className="btn-primary library-upload-btn"
                     onClick={() => {
-                      inputRef.current?.click();
+                      triggerUpload();
                     }}
                     disabled={uploading}
                   >

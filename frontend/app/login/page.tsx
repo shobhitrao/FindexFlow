@@ -31,12 +31,18 @@ export default function LoginPage() {
   const [storageWarning, setStorageWarning] = useState("");
   const [theme, setTheme] = useState<"light" | "dark">("light");
   const [rememberMe, setRememberMe] = useState(true);
+  const [nextPath, setNextPath] = useState("/");
 
   useEffect(() => {
     if (typeof window !== "undefined") {
-      const urlMode = new URLSearchParams(window.location.search).get("mode");
+      const params = new URLSearchParams(window.location.search);
+      const urlMode = params.get("mode");
       if (urlMode === "register" || urlMode === "login") {
         setMode(urlMode);
+      }
+      const rawNext = params.get("next") || "/";
+      if (rawNext.startsWith("/") && !rawNext.startsWith("//")) {
+        setNextPath(rawNext);
       }
       const savedEmail = localStorage.getItem("findexflow_remember_email");
       if (savedEmail) {
@@ -199,7 +205,7 @@ export default function LoginPage() {
         }
       }
 
-      window.location.replace("/");
+      window.location.replace(nextPath);
     } catch (err) {
       setError(
         err instanceof Error

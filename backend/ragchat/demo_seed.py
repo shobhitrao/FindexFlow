@@ -254,6 +254,144 @@ def seed_demo_workspace(
     }
 
 
+def get_public_preview_payload() -> dict[str, Any]:
+    """Return read-only synthetic preview data for unauthenticated guest visitors."""
+    base_ts = "2026-10-15T10:30:00Z"
+    docs: list[dict[str, Any]] = []
+    doc_previews: dict[str, Any] = {}
+
+    for idx, doc_spec in enumerate(DEMO_DOCUMENTS, start=1):
+        doc_id = f"preview-doc-{idx}"
+        pages = doc_spec["pages"]
+        full_text = "\n\n".join(p["text"] for p in pages)
+        docs.append(
+            {
+                "id": doc_id,
+                "filename": doc_spec["filename"],
+                "page_count": len(pages),
+                "chunk_count": len(pages),
+                "uploaded_at": base_ts,
+                "byte_size": len(full_text.encode("utf-8")),
+            }
+        )
+        doc_previews[doc_id] = {
+            "id": doc_id,
+            "filename": doc_spec["filename"],
+            "pages": pages,
+        }
+
+    fin_pages = DEMO_DOCUMENTS[0]["pages"]
+    arch_pages = DEMO_DOCUMENTS[1]["pages"]
+
+    conv1_messages = [
+        {
+            "role": "user",
+            "content": "What were the Q3 2026 ARR, Net Dollar Retention, and Gross Margin?",
+            "created_at": "2026-10-15T10:31:00Z",
+        },
+        {
+            "role": "assistant",
+            "content": (
+                "### Q3 2026 Key SaaS Metrics\n"
+                "According to the **Q3 2026 SaaS Financial & Operational Report**, the core performance metrics were:\n\n"
+                "- **Ending ARR**: **$48.6M**, up **34% YoY** (+8.2% QoQ) [1]\n"
+                "- **Net Dollar Retention (NDR)**: **118%** across enterprise cohorts [1]\n"
+                "- **Gross Margin**: **81.4%**, improving by 210 basis points from 79.3% in Q2 2026 due to hybrid embedding optimizations and inference caching [1]\n"
+                "- **Free Cash Flow**: Positive at **$1.45M** (11.9% FCF margin) with **$39.4M** in cash and zero long-term debt [2]"
+            ),
+            "sources": [
+                {
+                    "filename": "Q3_2026_SaaS_Financial_Report.md",
+                    "page_number": 1,
+                    "text": fin_pages[0]["text"],
+                    "score": 0.94,
+                },
+                {
+                    "filename": "Q3_2026_SaaS_Financial_Report.md",
+                    "page_number": 3,
+                    "text": fin_pages[2]["text"],
+                    "score": 0.82,
+                },
+            ],
+            "created_at": "2026-10-15T10:31:04Z",
+        },
+    ]
+
+    conv2_messages = [
+        {
+            "role": "user",
+            "content": "How does FindexFlow handle document chunking and hybrid retrieval?",
+            "created_at": "2026-10-15T10:35:00Z",
+        },
+        {
+            "role": "assistant",
+            "content": (
+                "### FindexFlow Retrieval & Chunking Design\n"
+                "- **Hybrid Retrieval**: Combines dense semantic vector similarity with sparse BM25 lexical scoring, fused via **Reciprocal Rank Fusion (RRF)** and a confidence floor to remove out-of-domain distractors [1].\n"
+                "- **Chunking Strategy**: Documents are parsed page-by-page to preserve provenance and segmented into **400-token windows** with a **60-token overlap** [2].\n"
+                "- **Multi-Tenant Isolation**: Every document, chunk, and conversation is strictly scoped by `user_id` at the database layer [3]."
+            ),
+            "sources": [
+                {
+                    "filename": "FindexFlow_RAG_Architecture_Spec.md",
+                    "page_number": 1,
+                    "text": arch_pages[0]["text"],
+                    "score": 0.92,
+                },
+                {
+                    "filename": "FindexFlow_RAG_Architecture_Spec.md",
+                    "page_number": 2,
+                    "text": arch_pages[1]["text"],
+                    "score": 0.89,
+                },
+                {
+                    "filename": "FindexFlow_RAG_Architecture_Spec.md",
+                    "page_number": 3,
+                    "text": arch_pages[2]["text"],
+                    "score": 0.81,
+                },
+            ],
+            "created_at": "2026-10-15T10:35:05Z",
+        },
+    ]
+
+    conversations = [
+        {
+            "id": "preview-conv-1",
+            "title": "Q3 ARR & Net Dollar Retention Analysis",
+            "created_at": "2026-10-15T10:31:00Z",
+            "updated_at": "2026-10-15T10:31:04Z",
+            "message_count": len(conv1_messages),
+        },
+        {
+            "id": "preview-conv-2",
+            "title": "Hybrid Search & Chunking Architecture",
+            "created_at": "2026-10-15T10:35:00Z",
+            "updated_at": "2026-10-15T10:35:05Z",
+            "message_count": len(conv2_messages),
+        },
+    ]
+
+    return {
+        "preview": True,
+        "documents": docs,
+        "conversations": conversations,
+        "conversation_details": {
+            "preview-conv-1": {
+                "id": "preview-conv-1",
+                "title": "Q3 ARR & Net Dollar Retention Analysis",
+                "messages": conv1_messages,
+            },
+            "preview-conv-2": {
+                "id": "preview-conv-2",
+                "title": "Hybrid Search & Chunking Architecture",
+                "messages": conv2_messages,
+            },
+        },
+        "document_previews": doc_previews,
+    }
+
+
 def build_simulated_demo_answer(question: str, sources: list[dict[str, Any]]) -> str:
     """Synthesize a clearly labeled simulated AI response grounded in retrieved chunks."""
     if not sources:
